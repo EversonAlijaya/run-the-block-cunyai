@@ -9,6 +9,9 @@ Works with Gemini, Claude, OpenAI and OpenRouter. Put any of these in .env:
 
 Every provider with a key is tried in that order, so OpenRouter backs up Gemini if Gemini is
 down or out of free quota. If all fail, simple rules take over, so the demo never breaks. Each call sends a few hundred tokens: well under a cent.
+Speed: each AI call gets LLM_TIMEOUT_S seconds (default 8), and a provider that just failed
+(quota, timeout, outage) is skipped for LLM_COOLDOWN_S seconds (default 60), so one route never
+waits on the same broken provider twice.
 Keys stay in .env, which git ignores. Never paste a key into code.
 """
 
@@ -17,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -24,10 +28,14 @@ import requests
 
 from rtb.sun import NYC_TZ, is_dark
 
-GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"  # listed with a free tier on aistudio.google.com/docs/pricing (Dec 2026)
+# Timed on our key on Dec 4, 2026: gemini-3.6-flash with minimal thinking answered in about 1 s.
+# gemini-3.8-flash took 17 s even at "low" thinking, and its quota ran out (HTTP 429).
+GEMINI_DEFAULT_MODEL = "gemini-3.6-flash"
 OPENAI_DEFAULT_MODEL = "gpt-5.6-luna"
 ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5"
-TIMEOUT_S = 20
+TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "8"))  # per AI call; the rules answer after that
+CONNECT_TIMEOUT_S = 3
+COOLDOWN_S = float(os.getenv("LLM_COOLDOWN_S", "60"))
 
 # Start points known by name without a lookup. Anything else is looked up with NYC GeoSearch
 # (NYC Planning's free address search, no key), and the app can also pass a map click.
@@ -101,20 +109,47 @@ def providers() -> list[str]:
             "openai": bool(os.getenv("OPENAI_API_KEY")),
             "openrouter": bool(os.getenv("OPENROUTER_API_KEY") and os.getenv("OPENROUTER_MODEL"))}
     if forced in have:
-        return [forced] if have[forced] else []
-    return [p for p in ORDER if have[p]]
+        wanted = [forced] if have[forced] else []
+    else:
+        wanted = [p for p in ORDER if have[p]]
+    return [p for p in wanted if _down_until.get(p, 0.0) <= time.monotonic()]
+
+
+# Provider -> time.monotonic() when it may be tried again after a failure.
+_down_until: dict[str, float] = {}
+
+# Gemini 3+ models think before answering, which is slow. Ask for the least thinking each model
+# accepts (aistudio.google.com/docs/thinking, Dec 2026): "minimal" where offered, else "low".
+# Gemini 2.x models use a different setting, so nothing is sent for them.
+MINIMAL_THINKING = ("gemini-3.6-flash", "flash-lite", "gemini-3-flash")
+
+
+def _thinking_level(model: str) -> str | None:
+    if os.getenv("GEMINI_THINKING"):
+        return os.environ["GEMINI_THINKING"]
+    if not model.startswith(("gemini-3", "gemini-4")):
+        return None
+    return "minimal" if any(m in model for m in MINIMAL_THINKING) else "low"
+
+
+def gemini_model() -> str:
+    return os.getenv("GEMINI_MODEL", GEMINI_DEFAULT_MODEL)
 
 
 def _call(p: str, system: str, user: str) -> str:
+    timeout = (CONNECT_TIMEOUT_S, TIMEOUT_S)
     if p == "gemini":
-        model = os.getenv("GEMINI_MODEL", GEMINI_DEFAULT_MODEL)
+        model = gemini_model()
+        config: dict = {"responseMimeType": "application/json"}
+        if level := _thinking_level(model):
+            config["thinkingConfig"] = {"thinkingLevel": level}
         r = requests.post(
             f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
             headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
             json={"systemInstruction": {"parts": [{"text": system}]},
                   "contents": [{"role": "user", "parts": [{"text": user}]}],
-                  "generationConfig": {"responseMimeType": "application/json"}},
-            timeout=TIMEOUT_S)
+                  "generationConfig": config},
+            timeout=timeout)
         r.raise_for_status()
         return r.json()["candidates"][0]["content"]["parts"][0]["text"]
     if p == "anthropic":
@@ -124,7 +159,7 @@ def _call(p: str, system: str, user: str) -> str:
             json={"model": os.getenv("ANTHROPIC_MODEL", ANTHROPIC_DEFAULT_MODEL), "max_tokens": 600,
                   "system": system + "\nReply with the JSON object only, no other text.",
                   "messages": [{"role": "user", "content": user}]},
-            timeout=TIMEOUT_S)
+            timeout=timeout)
         r.raise_for_status()
         text = "".join(b.get("text", "") for b in r.json()["content"] if b.get("type") == "text")
         return text[text.find("{"): text.rfind("}") + 1]  # drop any stray words around the JSON
@@ -139,7 +174,7 @@ def _call(p: str, system: str, user: str) -> str:
                       json={"model": model, "response_format": {"type": "json_object"},
                             "messages": [{"role": "system", "content": system},
                                          {"role": "user", "content": user}]},
-                      timeout=TIMEOUT_S)
+                      timeout=timeout)
     r.raise_for_status()
     return r.json()["choices"][0]["message"]["content"]
 
@@ -147,11 +182,16 @@ def _call(p: str, system: str, user: str) -> str:
 def _llm_json(system: str, user: str) -> tuple[dict | None, str]:
     """(JSON answer, provider that gave it). (None, "rules") if every provider fails."""
     for p in providers():
+        start = time.monotonic()
         try:
             out = json.loads(_call(p, system, user))
             if isinstance(out, dict):
                 return out, p
-        except Exception as error:  # network, quota, bad JSON: try the next one
+        except requests.RequestException as error:  # timeout, quota (429), outage: rest it a while
+            _down_until[p] = time.monotonic() + COOLDOWN_S
+            print(f"[rtb.ai] {p} failed after {time.monotonic() - start:.1f} s, skipping it for "
+                  f"{COOLDOWN_S:.0f} s: {type(error).__name__}: {error}")
+        except Exception as error:  # bad JSON and the like: try the next one
             print(f"[rtb.ai] {p} failed, trying the next option: {type(error).__name__}: {error}")
     return None, "rules"
 

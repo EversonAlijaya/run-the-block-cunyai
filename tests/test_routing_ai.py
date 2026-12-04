@@ -143,6 +143,14 @@ def test_plan_end_to_end(city, monkeypatch):
     assert "safe" not in result["explanation"].lower().replace("safety", "")
 
 
+@pytest.fixture(autouse=True)
+def _no_resting_providers():
+    """Each test starts with every AI provider available again."""
+    ai._down_until.clear()
+    yield
+    ai._down_until.clear()
+
+
 def test_failover_to_next_provider(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "x")
     monkeypatch.setenv("OPENROUTER_API_KEY", "y")
@@ -388,3 +396,63 @@ def test_hidden_crashes_give_a_clear_error(monkeypatch):
     planner._areas.clear()
     with pytest.raises(ValueError, match="row-level security"):
         planner._context(40.7160, -74.0120, 2000)
+
+
+# ---------- AI speed: least thinking, short timeouts, skip a provider that just failed ----------
+def test_gemini_asks_for_the_least_thinking(monkeypatch):
+    sent = []
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"candidates": [{"content": {"parts": [{"text": '{"distance_km": 5}'}]}}]}
+
+    def fake_post(url, **kwargs):
+        sent.append((url, kwargs))
+        return FakeResponse()
+
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.delenv("GEMINI_THINKING", raising=False)
+    monkeypatch.setattr(ai.requests, "post", fake_post)
+    expected = {"gemini-3.6-flash": "minimal", "gemini-3.5-flash-lite": "minimal",
+                "gemini-3.8-flash": "low", "gemini-2.5-flash": None}
+    for model, level in expected.items():
+        monkeypatch.setenv("GEMINI_MODEL", model)
+        assert ai._llm_json("system", "user") == ({"distance_km": 5}, "gemini")
+        url, kwargs = sent[-1]
+        assert model in url
+        config = kwargs["json"]["generationConfig"]
+        assert config.get("thinkingConfig", {}).get("thinkingLevel") == level
+        assert kwargs["timeout"] == (ai.CONNECT_TIMEOUT_S, ai.TIMEOUT_S) and ai.TIMEOUT_S <= 10
+    monkeypatch.delenv("GEMINI_MODEL")
+    assert ai.gemini_model() == "gemini-3.6-flash"
+
+
+def test_failed_provider_rests_so_a_plan_waits_once(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    for key in ("ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY"):
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+
+    def timing_out(p, system, user):
+        calls.append(p)
+        raise ai.requests.Timeout("no answer in time")
+
+    monkeypatch.setattr(ai, "_call", timing_out)
+    assert ai._llm_json("parse", "x") == (None, "rules")
+    assert ai._llm_json("explain", "x") == (None, "rules")  # same plan: Gemini is not asked again
+    assert calls == ["gemini"] and ai.providers() == []
+    ai._down_until["gemini"] = 0.0  # the rest is over
+    assert ai.providers() == ["gemini"]
+
+
+def test_bad_json_does_not_rest_the_provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    monkeypatch.setattr(ai, "_call", lambda p, s, u: "not json")
+    assert ai._llm_json("parse", "x") == (None, "rules")
+    assert ai.providers() == ["gemini"]

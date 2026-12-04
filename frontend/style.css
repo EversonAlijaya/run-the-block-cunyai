@@ -11,6 +11,52 @@
   --panel: #ffffff;
   --page: #f4f6f8;
   --radius: 10px;
+  /* Surfaces and lines that change in dark mode (below). */
+  --route-text: #0B7A55;
+  --field-bg: #ffffff;
+  --field-border: #cfd6dc;
+  --seg-on-bg: var(--header);
+  --seg-on-ink: #ffffff;
+  --warn-bg: #fff7e6;
+  --error-bg: #fdecea;
+  --card-bg: rgba(255, 255, 255, 0.95);
+  --shortest: #495057;
+  --bar-track: #edf0f2;
+  --box-bg: #eef7f3;
+  --box-border: #cfe8dd;
+  --limits-bg: #f6f7f9;
+  --map-bg: #dddddd;
+  --basemap-filter: grayscale(100%) brightness(1.05) contrast(0.9);
+  color-scheme: light dark; /* native controls and scrollbars follow the theme too */
+}
+
+/* Dark mode follows each device's own setting (system, browser or phone), and switches live
+   when that setting changes. Brand colours stay; surfaces, text and the map go dark. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --header: #0b0f12;
+    --ink: #e6eaee;
+    --muted: #9aa5af;
+    --line: #2a333b;
+    --panel: #161c21;
+    --page: #0f1418;
+    --route-text: #20C08A;
+    --field-bg: #0f1418;
+    --field-border: #36414a;
+    --seg-on-bg: #e6eaee;
+    --seg-on-ink: #141a1f;
+    --warn-bg: #2b2110;
+    --error-bg: #301616;
+    --card-bg: rgba(22, 28, 33, 0.95);
+    --shortest: #adb5bd;
+    --bar-track: #262f36;
+    --box-bg: #10241c;
+    --box-border: #1f4636;
+    --limits-bg: #12181d;
+    --map-bg: #1a1f24;
+    /* Grey map turned dark: light roads and labels on a dark ground. */
+    --basemap-filter: grayscale(100%) invert(100%) brightness(0.9) contrast(0.85);
+  }
 }
 
 * { box-sizing: border-box; }
@@ -108,12 +154,13 @@ body {
 textarea, input[type="text"], input[type="number"] {
   width: 100%;
   padding: 8px 10px;
-  border: 1px solid #cfd6dc;
+  border: 1px solid var(--field-border);
   border-radius: 8px;
   font: inherit;
   color: inherit;
-  background: #fff;
+  background: var(--field-bg);
 }
+::placeholder { color: var(--muted); opacity: 1; }
 textarea { resize: vertical; }
 textarea:focus, input:focus, button:focus-visible {
   outline: 2px solid var(--route);
@@ -123,21 +170,22 @@ textarea:focus, input:focus, button:focus-visible {
 .segmented {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  border: 1px solid #cfd6dc;
+  border: 1px solid var(--field-border);
   border-radius: 8px;
   overflow: hidden;
 }
 .segmented button {
   padding: 8px 0;
   border: 0;
-  border-left: 1px solid #cfd6dc;
-  background: #fff;
+  border-left: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--ink);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
 }
 .segmented button:first-child { border-left: 0; }
-.segmented button[aria-checked="true"] { background: var(--header); color: #fff; }
+.segmented button[aria-checked="true"] { background: var(--seg-on-bg); color: var(--seg-on-ink); }
 
 #other-distance {
   display: flex;
@@ -177,11 +225,11 @@ textarea:focus, input:focus, button:focus-visible {
   margin: 10px 0 0;
   padding: 8px 10px;
   border-left: 3px solid #f0a020;
-  background: #fff7e6;
+  background: var(--warn-bg);
   font-size: 13px;
   white-space: pre-line;
 }
-.note.error { border-left-color: var(--heat); background: #fdecea; }
+.note.error { border-left-color: var(--heat); background: var(--error-bg); }
 
 /* ---------- Map ---------- */
 #map-col { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -191,7 +239,7 @@ textarea:focus, input:focus, button:focus-visible {
 #map-warnings {
   margin: 0;
   padding: 8px 14px 8px 30px;
-  background: #fff7e6;
+  background: var(--warn-bg);
   border-top: 3px solid #f0a020;
   font-size: 13px;
 }
@@ -200,7 +248,8 @@ textarea:focus, input:focus, button:focus-visible {
 #map { position: absolute; inset: 0; }
 
 /* Grayscale basemap so the route and heat colours stand out. */
-.basemap { filter: grayscale(100%) brightness(1.05) contrast(0.9); }
+.basemap { filter: var(--basemap-filter); }
+.leaflet-container { background: var(--map-bg); }
 /* Heat layers stay in the background, under the route. */
 .leaflet-heatmap-layer { opacity: 0.75; }
 
@@ -211,7 +260,7 @@ textarea:focus, input:focus, button:focus-visible {
   bottom: 24px;
   max-width: 290px;
   padding: 10px 12px;
-  background: rgba(255, 255, 255, 0.95);
+  background: var(--card-bg);
   border-radius: var(--radius);
   box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
   font-size: 13px;
@@ -221,7 +270,7 @@ textarea:focus, input:focus, button:focus-visible {
 
 .line { display: inline-block; width: 22px; height: 0; margin-right: 8px; }
 .line.route { border-top: 4px solid var(--route); }
-.line.shortest { border-top: 3px dashed #495057; }
+.line.shortest { border-top: 3px dashed var(--shortest); }
 
 
 .swatch {
@@ -238,10 +287,10 @@ textarea:focus, input:focus, button:focus-visible {
   margin: 8px 0 0;
   padding: 6px 8px;
   border-left: 3px solid #f0a020;
-  background: #fff7e6;
+  background: var(--warn-bg);
   white-space: pre-line;
 }
-#message.error { border-left-color: var(--heat); background: #fdecea; }
+#message.error { border-left-color: var(--heat); background: var(--error-bg); }
 
 .start-marker {
   width: 16px; height: 16px;
@@ -253,7 +302,7 @@ textarea:focus, input:focus, button:focus-visible {
 
 /* ---------- Results ---------- */
 .score-line { display: flex; align-items: baseline; gap: 6px; }
-.score { font-size: 44px; font-weight: 800; line-height: 1; color: var(--route); }
+.score { font-size: 44px; font-weight: 800; line-height: 1; color: var(--route-text); }
 .score-max { color: var(--muted); font-weight: 600; }
 .facts { margin: 8px 0 0; }
 
@@ -268,7 +317,7 @@ textarea:focus, input:focus, button:focus-visible {
   height: 8px;
   margin-top: 4px;
   border-radius: 999px;
-  background: #edf0f2;
+  background: var(--bar-track);
   overflow: hidden;
 }
 .bar .fill { display: block; height: 100%; width: 0; border-radius: 999px; transition: width 0.3s; }
@@ -276,8 +325,8 @@ textarea:focus, input:focus, button:focus-visible {
 .box {
   padding: 12px 14px;
   border-radius: var(--radius);
-  background: #eef7f3;
-  border: 1px solid #cfe8dd;
+  background: var(--box-bg);
+  border: 1px solid var(--box-border);
 }
 .box p:last-child { margin-bottom: 0; }
 
@@ -289,11 +338,26 @@ textarea:focus, input:focus, button:focus-visible {
 }
 #comparison th:first-child, #comparison tbody th { text-align: left; font-weight: 500; color: var(--muted); }
 #comparison thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
-#comparison td:nth-child(2) { font-weight: 700; color: var(--route); }
+#comparison td:nth-child(2) { font-weight: 700; color: var(--route-text); }
 
-.limits { background: #f6f7f9; border-color: var(--line); }
+.limits { background: var(--limits-bg); border-color: var(--line); }
 .limits ul { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }
+
+/* ---------- Leaflet's own controls in dark mode ---------- */
+@media (prefers-color-scheme: dark) {
+  .leaflet-bar a, .leaflet-bar a:hover, .leaflet-control-layers {
+    background: var(--panel);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  .leaflet-bar a.leaflet-disabled { background: var(--panel); color: var(--muted); }
+  .leaflet-control-layers-toggle { filter: invert(1); background-color: transparent; }
+  .leaflet-control-layers-separator { border-top-color: var(--line); }
+  .leaflet-container .leaflet-control-attribution { background: rgba(22, 28, 33, 0.8); color: var(--muted); }
+  .leaflet-container .leaflet-control-attribution a { color: #8ab4f8; }
+  .leaflet-heatmap-layer { opacity: 0.85; }
+}
 
 /* ---------- Small screens: stack the columns ---------- */
 @media (max-width: 960px) {

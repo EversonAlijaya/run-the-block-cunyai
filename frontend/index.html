@@ -63,6 +63,7 @@
         <label class="check"><input type="checkbox" name="avoid_busy_roads"> Avoid busy roads</label>
         <label class="check"><input type="checkbox" name="prefer_parks"> Prefer parks and greenways</label>
         <label class="check"><input type="checkbox" name="end_at_track"> End at a running track</label>
+        <label class="check"><input type="checkbox" name="avoid_crime"> Avoid reported violent crime</label>
       </section>
 
       <button id="find" type="submit">Find my route</button>
@@ -78,6 +79,7 @@
           <div class="legend-row"><span class="line shortest"></span>Shortest loop</div>
           <div class="legend-row" id="status-crashes"><span class="swatch crashes"></span>Injury crashes: <span class="value">waiting…</span></div>
           <div class="legend-row" id="status-lights"><span class="swatch lights"></span>Streetlight complaints: <span class="value">waiting…</span></div>
+          <div class="legend-row" id="status-crime"><span class="swatch crime"></span>Violent-crime reports: <span class="value">waiting…</span></div>
           <p id="message" hidden></p>
         </div>
       </div>
@@ -109,6 +111,10 @@
           </div>
           <div class="bar-row" data-layer="lighting">
             <div class="bar-label"><span>Dark streets</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <div class="bar-row" data-layer="crime">
+            <div class="bar-label"><span>Reported crime</span><span class="bar-detail"></span></div>
             <div class="bar"><span class="fill"></span></div>
           </div>
           <div class="bar-row" data-layer="heat">
@@ -143,6 +149,7 @@
         <ul>
           <li><strong>Crashes are police-reported.</strong> Crashes nobody reported to the police are missing.</li>
           <li><strong>311 depends on who reports.</strong> Some blocks complain about broken streetlights more than others, so few complaints doesn't always mean good lighting.</li>
+          <li><strong>Crime reports reflect policing.</strong> NYPD complaints are higher where police patrol more, so they partly measure policing, not only danger. They count only after dark, at half weight, or when you ask, and the map shows them only if you turn them on.</li>
           <li><strong>No foot-traffic data.</strong> A busy street can show more crashes just because more people are on it.</li>
           <li><strong>Fewer reported crashes, not guaranteed safety.</strong> Routes avoid streets with more reported problems. No route is guaranteed safe.</li>
         </ul>

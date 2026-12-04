@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import pickle
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -54,7 +55,16 @@ def split_segment_id(segments: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------- Real data ----------
+_ENGINES: dict[str, object] = {}
+_ENGINE_LOCK = threading.Lock()
+
+
 def get_engine():
+    """One shared connection pool per database, holding at most 3 connections.
+
+    Supabase's session pooler lets each database user keep only 15 connections open. Making a
+    new engine for every area left one connection open per area, so after about 15 different
+    start addresses every new address failed with "max clients reached" (Dec 4, 2026)."""
     from dotenv import load_dotenv
     from sqlalchemy import create_engine
 
@@ -64,10 +74,14 @@ def get_engine():
         raise RuntimeError("DATABASE_URL is empty. Add your Supabase connection string to .env.")
     url = url.replace("postgres://", "postgresql+psycopg2://", 1).replace(
         "postgresql://", "postgresql+psycopg2://", 1)
-    # Supabase keeps PostGIS (ST_MakeEnvelope etc.) in the "extensions" schema; new roles
-    # don't search it by default, so ask for it on every connection.
-    return create_engine(url, pool_pre_ping=True,
-                         connect_args={"options": "-c search_path=public,extensions"})
+    with _ENGINE_LOCK:
+        if url not in _ENGINES:
+            # Supabase keeps PostGIS (ST_MakeEnvelope etc.) in the "extensions" schema; new
+            # roles don't search it by default, so ask for it on every connection.
+            _ENGINES[url] = create_engine(
+                url, pool_pre_ping=True, pool_size=2, max_overflow=1, pool_timeout=30,
+                pool_recycle=300, connect_args={"options": "-c search_path=public,extensions"})
+        return _ENGINES[url]
 
 
 def boroughs_setting() -> list[str] | None:

@@ -92,7 +92,17 @@ def geocode(place: str) -> tuple[str, float, float] | None:
     if not in_nyc(lat, lon):
         raise ValueError(f"'{place}' looks like it is outside New York City. "
                          "Run the Block plans routes in the five boroughs only.")
-    return features[0]["properties"].get("label", place), float(lat), float(lon)
+    return tidy_label(features[0]["properties"].get("label", place)), float(lat), float(lon)
+
+
+def tidy_label(label: str) -> str:
+    """'350 5TH AVENUE, New York, NY, USA' -> '350 5th Avenue, New York, NY'."""
+    parts = [p.strip() for p in label.split(",")]
+    if parts and parts[-1] == "USA":
+        parts = parts[:-1]
+    if parts and parts[0].isupper() and " " in parts[0]:  # leave one-word names like BMCC
+        parts[0] = " ".join(w.capitalize() for w in parts[0].lower().split())
+    return ", ".join(parts)
 
 
 # ---------- LLM plumbing ----------
@@ -247,7 +257,7 @@ def _rules_parse(text: str) -> dict:
 
 def _start_point(place: str | None, notes: list[str], use_geocoder: bool) -> tuple[str, float, float]:
     key = (place or "").lower().strip()
-    match = next((k for k in PLACES if key and (k in key or key in k)), None)
+    match = next((k for k in PLACES if key and re.search(rf"\b{re.escape(k)}\b", key)), None)
     if not key or match:
         return PLACES[match or DEFAULT_PLACE]
     if use_geocoder:

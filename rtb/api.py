@@ -132,5 +132,8 @@ def plan_route_for_app(body: PlanIn, ai: bool = Query(True, description="false =
         return JSONResponse({"error": str(error)}, status_code=422)
     except Exception as error:  # keep the page usable; details go to the server log
         print(f"[rtb.api] /plan failed: {type(error).__name__}: {error}")
+        if type(error).__name__ == "OperationalError":  # database full or unreachable
+            return JSONResponse({"error": "The street database is busy right now. Try again in "
+                                          "a minute."}, status_code=503)
         return JSONResponse({"error": "The route planner hit a problem. Try again, or pick "
                                       "another start point."}, status_code=500)

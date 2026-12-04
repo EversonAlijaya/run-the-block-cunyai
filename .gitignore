@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Frontend Supabase settings (copy frontend/config.example.js)
+frontend/config.js

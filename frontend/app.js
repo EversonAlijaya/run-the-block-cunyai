@@ -76,16 +76,105 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 
 const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
 
-// Heat layers by key, once loaded; ui.js switches them per mode through setHeatVisible.
+// Tell Leaflet when the map box changes size without the window resizing (the warning bar
+// under the map, the phone layout). Otherwise the heat layer stays at the old size, cut off.
+if (window.ResizeObserver) {
+  new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }))
+    .observe(document.getElementById("map"));
+}
+
+// ---------- Heat layers ----------
+// leaflet.heat 0.2.0 was written for Leaflet 0.7, and its zoom animation used 0.7's maths:
+// on Leaflet 1.x the heat slid away from the streets while zooming. This is Leaflet 1.x's
+// own maths for a layer that covers the map (as in L.ImageOverlay), using the area the heat
+// was last drawn for.
+L.HeatLayer.include({
+  // Same as leaflet.heat's, minus its 0.7-style "transform-origin: 50% 50%": Leaflet 1.x
+  // scales from the top-left corner (transform-origin: 0 0, from leaflet.css).
+  _initCanvas() {
+    const canvas = (this._canvas = L.DomUtil.create("canvas", "leaflet-heatmap-layer leaflet-layer"));
+    const size = this._map.getSize();
+    canvas.width = size.x;
+    canvas.height = size.y;
+    const animated = this._map.options.zoomAnimation && L.Browser.any3d;
+    L.DomUtil.addClass(canvas, `leaflet-zoom-${animated ? "animated" : "hide"}`);
+    canvas.getContext("2d", { willReadFrequently: true }); // simpleheat reads pixels back on every draw
+    this._heat = simpleheat(canvas);
+    this._updateOptions();
+  },
+  _animateZoom(e) {
+    const bounds = this._drawnBounds || this._map.getBounds();
+    const offset = this._map._latLngBoundsToNewLayerBounds(bounds, e.zoom, e.center).min;
+    L.DomUtil.setTransform(this._canvas, offset, this._map.getZoomScale(e.zoom));
+  },
+});
+const resetHeat = L.HeatLayer.prototype._reset;
+L.HeatLayer.prototype._reset = function () {
+  this._drawnBounds = this._map.getBounds();
+  resetHeat.call(this);
+};
+// A redraw already queued when the layer is switched off would find no map: skip it.
+const drawHeat = L.HeatLayer.prototype._redraw;
+L.HeatLayer.prototype._redraw = function () {
+  if (this._map) drawHeat.call(this);
+  else this._frame = null;
+};
+
+// One heat layer per entry in LAYERS, made now and filled with points when first shown, so
+// the page loads only what it shows (the streetlight layer waits for "After dark").
 const heatLayers = {};
+for (const layer of LAYERS) {
+  const heat = L.heatLayer([], {
+    radius: 10,
+    blur: 14,
+    maxZoom: 16,
+    max: heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom),
+    minOpacity: HEAT_MIN_OPACITY,
+    gradient: layer.gradient,
+  });
+  heatLayers[layer.key] = heat;
+  layersControl.addOverlay(heat, layer.label);
+}
+
+// A heat layer that is not on the map has no map to draw on: redrawing it throws, and a throw
+// inside Leaflet's "zoomend" stopped "moveend", which left the heat stretched after a zoom.
+// So only layers on the map are redrawn; the others get the right scale when they are added.
+function fitHeatToZoom(layer) {
+  const heat = heatLayers[layer.key];
+  const max = heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom);
+  if (map.hasLayer(heat)) {
+    heat.setOptions({ max });
+  } else {
+    L.setOptions(heat, { max });
+    if (heat._heat) heat._updateOptions(); // the canvas exists once the layer was shown
+  }
+}
+map.on("zoomend", () => LAYERS.forEach(fitHeatToZoom));
+
+function setPoints(heat, points) {
+  if (map.hasLayer(heat)) heat.setLatLngs(points);
+  else heat._latlngs = points; // drawn when the layer is added
+}
+
+// ui.js switches layers per mode through setHeatVisible.
 function setHeatVisible(key, visible) {
   const layer = LAYERS.find((l) => l.key === key);
   if (!layer || showFromUrl) return; // a ?show= link wins over the mode buttons
   layer.visible = visible;
   const heat = heatLayers[key];
-  if (heat && visible && !map.hasLayer(heat)) heat.addTo(map);
-  if (heat && !visible && map.hasLayer(heat)) map.removeLayer(heat);
+  if (visible && !map.hasLayer(heat)) {
+    fitHeatToZoom(layer);
+    heat.addTo(map);
+  }
+  if (!visible && map.hasLayer(heat)) map.removeLayer(heat);
+  if (visible) ensureLoaded(layer);
 }
+
+// Turning a layer on from the layers button loads it too.
+map.on("overlayadd", (event) => {
+  const layer = LAYERS.find((l) => heatLayers[l.key] === event.layer);
+  if (layer) ensureLoaded(layer);
+});
 
 // ---------- Status panel ----------
 function setStatus(layer, text) {
@@ -189,7 +278,7 @@ async function fetchAllPoints(config, layer, onProgress) {
   return points;
 }
 
-// ---------- Heat layers ----------
+// ---------- Loading the points ----------
 function toHeatPoints(rows) {
   const out = [];
   for (const { latitude, longitude } of rows) {
@@ -203,38 +292,39 @@ async function loadLayer(config, layer) {
   const rows = await fetchAllPoints(config, layer, (loaded, total) =>
     setStatus(layer, total ? `loading ${loaded.toLocaleString()} of ${total.toLocaleString()}…`
                            : `loading ${loaded.toLocaleString()}…`));
-  const heat = L.heatLayer(toHeatPoints(rows), {
-    radius: 10,
-    blur: 14,
-    maxZoom: 16,
-    max: heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom),
-    minOpacity: HEAT_MIN_OPACITY,
-    gradient: layer.gradient,
-  });
-  map.on("zoomend", () => heat.setOptions({ max: heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom) }));
-  layersControl.addOverlay(heat, layer.label);
-  heatLayers[layer.key] = heat;
-  if (layer.visible) heat.addTo(map);
+  setPoints(heatLayers[layer.key], toHeatPoints(rows));
   setStatus(layer, `${rows.length.toLocaleString()} points`);
 }
 
-async function main() {
-  const config = readConfig();
+const config = readConfig();
+const loads = {}; // layer key -> its loading promise, so each layer loads once
+
+function ensureLoaded(layer) {
+  if (config.error) return Promise.resolve();
+  if (!loads[layer.key]) {
+    loads[layer.key] = loadLayer(config, layer).catch((err) => {
+      console.error(err);
+      setStatus(layer, "failed");
+      showMessage(`Could not load: ${err.message}`, true);
+      delete loads[layer.key]; // try again the next time it is shown
+    });
+  }
+  return loads[layer.key];
+}
+
+function main() {
   if (config.error) {
     LAYERS.forEach((layer) => setStatus(layer, "not loaded"));
     showMessage(config.error, true);
     return;
   }
-  const results = await Promise.allSettled(LAYERS.map((layer) => loadLayer(config, layer)));
-  const failures = results
-    .map((result, i) => [result, LAYERS[i]])
-    .filter(([result]) => result.status === "rejected");
-  for (const [result, layer] of failures) {
-    setStatus(layer, "failed");
-    console.error(result.reason);
-  }
-  if (failures.length) {
-    showMessage("Could not load: " + failures.map(([r]) => r.reason.message).join("\n"), true);
+  for (const layer of LAYERS) {
+    if (layer.visible) {
+      heatLayers[layer.key].addTo(map);
+      ensureLoaded(layer);
+    } else {
+      setStatus(layer, "loads with After dark");
+    }
   }
 }
 

@@ -3,7 +3,13 @@
 // in plan.js (POST /plan, the format in frontend/README.md).
 
 (() => { // own scope: share only through window.RTB / window.RTB_PLAN
-  const COLORS = { route: "#0B7A55", shortest: "#495057" };
+  // Line colours per colour scheme; the page follows the device's light or dark setting.
+  const COLORS = {
+    light: { route: "#0B7A55", casing: "#ffffff", shortest: "#495057" },
+    dark: { route: "#20C08A", casing: "#0b0f12", shortest: "#adb5bd" },
+  };
+  const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
+  const colors = () => COLORS[darkScheme.matches ? "dark" : "light"];
   const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   const MODE_LAYERS = { day: ["crash"], night: ["crash", "lighting"], heat: ["crash", "heat"] };
@@ -18,10 +24,16 @@
 
   // ---------- Route layers on the map ----------
   const shortestLine = L.polyline([], {
-    color: COLORS.shortest, weight: 4, opacity: 0.8, dashArray: "8 8", interactive: false,
+    color: colors().shortest, weight: 4, opacity: 0.8, dashArray: "8 8", interactive: false,
   });
-  const routeCasing = L.polyline([], { color: "#ffffff", weight: 9, opacity: 0.9, interactive: false });
-  const routeLine = L.polyline([], { color: COLORS.route, weight: 5, opacity: 1, interactive: false });
+  const routeCasing = L.polyline([], { color: colors().casing, weight: 9, opacity: 0.9, interactive: false });
+  const routeLine = L.polyline([], { color: colors().route, weight: 5, opacity: 1, interactive: false });
+  // Switch the line colours the moment the device switches between light and dark.
+  darkScheme.addEventListener("change", () => {
+    shortestLine.setStyle({ color: colors().shortest });
+    routeCasing.setStyle({ color: colors().casing });
+    routeLine.setStyle({ color: colors().route });
+  });
   const routeGroup = L.layerGroup([routeCasing, routeLine]);
   const startMarker = L.marker([0, 0], {
     icon: L.divIcon({ className: "", html: '<div class="start-marker"></div>', iconSize: [16, 16] }),
@@ -203,6 +215,11 @@
       showWarnings(plan.warnings);
       showPlanMessage([], false);
       state.hasRoute = true;
+      // On a phone the map sits under the form: bring the new route into view.
+      if (includeText && window.matchMedia("(max-width: 960px)").matches) {
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        $("#map-wrap").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
+      }
     } catch (err) {
       console.error(err);
       showPlanMessage([err.message], true);

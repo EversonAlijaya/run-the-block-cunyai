@@ -20,6 +20,11 @@ plugin load from unpkg.
 Colours (guide Step 27): header `#141A1F`, route `#0B7A55`, crashes `#E8590C`,
 night `#364FC7`, heat `#C92A2A`.
 
+**Light and dark mode** follow each device's own setting (`prefers-color-scheme`) and switch
+live when it changes: no button, nothing stored. The colours live in CSS variables at the top
+of `style.css`; dark mode only overrides those. The map turns dark with a CSS filter on the
+same OpenStreetMap tiles, and the route lines switch colour in `ui.js`.
+
 **Routes come from Luigi's route API** (`rtb/api.py` on the `luigui/routing-ai` branch,
 documented in his `docs/routing-and-ai.md`). The page calls `POST /plan` on
 `http://localhost:8001/plan` unless `config.js` sets another `planUrl`.
@@ -137,8 +142,9 @@ outside the streets the database has loaded so far).
 ## How the heat layers load
 
 - The page asks Supabase's built-in web API (PostgREST) for only `latitude` and `longitude`
-  of each row, 1,000 rows per request, six requests at a time: about 98 requests for both
-  layers. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),
+  of each row, 1,000 rows per request, six requests at a time. Only the layers on screen
+  load: the crash layer (~27 requests) at start, the streetlight layer (~71 requests) the
+  first time After dark (or its layers-button entry) turns it on. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),
   so only those ~26k rows are sent.
 - The legend on the map shows loading progress and any error from Supabase. A page that
   times out or gets a server error is tried twice more before the layer gives up. If one
@@ -148,6 +154,10 @@ outside the streets the database has loaded so far).
   2-year data). That value halves every 2 zoom levels, so single busy intersections still
   show up when you zoom in.
 - The OpenStreetMap basemap is shown in grayscale so the route and heat colours stand out.
+- `leaflet.heat` 0.2.0 was written for Leaflet 0.7. `app.js` patches it for Leaflet 1.x: the
+  zoom animation uses Leaflet 1.x's maths, hidden layers are never redrawn (that used to
+  throw inside "zoomend", which stopped "moveend" and left the heat stretched over the
+  wrong place), and the map is told when its box changes size.
 - Known 311 quirk: complaints filed against "HUDSON RIVER" all sit at one spot in the river.
 
 ## If a heat layer says "failed"

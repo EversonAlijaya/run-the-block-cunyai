@@ -224,3 +224,6 @@ __marimo__/
 
 # Frontend Supabase settings (copy frontend/config.example.js)
 frontend/config.js
+
+# Run the Block: local route previews
+route_map.html

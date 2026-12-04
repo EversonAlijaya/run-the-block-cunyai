@@ -1,0 +1,117 @@
+# Routing and AI (Parts 4 and 5 of the build guide)
+
+Owner: Luigui (Person 2). Read-only: it never writes to the shared database.
+
+## Where each guide step lives
+
+| Guide step | Call it with | Code |
+|---|---|---|
+| 16 Mode weights | `MODES` table (day / dark / heat + park bonus) | `rtb/risk.py` |
+| 17 Local graph, safest path | `routing.graph.load_area(lat, lon, radius_m)`, `routing.graph.safest_path(start, end, mode)` | `rtb/data.py`, `rtb/router.py` |
+| 18 Loops | `routing.loops.make_loop(lat, lon, distance_m, mode)` | `rtb/router.py` |
+| 19 Route facts | `routing.loops.route_summary(loop, mode)`; weight versions: `scripts/compare_modes.py` | `rtb/planner.py` |
+| 20 Crash risk model | `python scripts/train_risk_model.py` → `reports/risk_model_report.md` | `rtb/ml.py` |
+| 22 Plain-English input | `ai.parse.parse_request(text)` | `rtb/ai.py` |
+| 23 "Why this route" | `ai.explain.explain_route(facts)` (template backup built in) | `rtb/ai.py` |
+| Everything in one call | `rtb.plan(text, start=, km=, when=, mode=, avoid_busy=, prefer_parks=)` | `rtb/planner.py` |
+
+Tables read: `street_segments`, `crashes`, `streetlight_complaints` (already matched to
+`segment_id` by the data loaders) and `running_tracks` if loaded.
+
+## For the Streamlit app (Part 6)
+
+```python
+from rtb import plan
+
+result = plan("5k loop from Washington Square Park tonight")           # the text box
+result = plan(start=(lat, lon), km=5, mode="dark", prefer_parks=True)  # buttons / map click
+```
+
+| Key | What it is |
+|---|---|
+| `request` | What we understood: `start_name`, `start` [lat, lon], `km`, `miles`, `when`, `mode`, `avoid_busy`, `prefer_parks`, `parsed_by` |
+| `route` | Our loop: `km`, `mean_risk`, `streets`, `coords` [[lat, lon], ...] for `folium.PolyLine` (green `#0B7A55`), `geojson` with a `risk` value per block |
+| `plain_route` | Same shape: the plain shortest loop. Show it grey and dashed |
+| `facts` | Step 19 facts for the right-hand panel: `route_km`, `minutes_at_6_min_per_km`, `risk_reduction_pct`, `crash_hotspots_avoided`, `park_and_greenway_km`, `running_tracks_passed`, `main_streets`, ... |
+| `explanation` | The "Why this route" text, in the language the runner typed |
+| `warnings` | Show under the map |
+
+`plan()` raises `ValueError` with a friendly message (start outside NYC, no streets loaded
+there yet): show `str(error)`. Wrap calls in `st.spinner`: the first request in a new area loads
+its streets (a few seconds); later ones reuse them.
+
+## For the app page (`frontend/`, Leaflet)
+
+Run `uvicorn rtb.api:app --port 8001` (port 8001, because the map page itself runs on 8000) and set `planUrl: "http://localhost:8001/plan"` in
+`frontend/config.js`. The page POSTs the JSON described in `frontend/README.md` ("The /plan
+API") and gets that exact shape back: `request`, `route`, `shortest`, `comparison`,
+`explanation`, `warnings`. Problems come back as `{"error": "..."}`.
+
+- `mode`: `"day"`, `"night"` or `"heat"`. Pressing After dark at noon plans for 9 PM tonight
+  (and Daytime after dark plans for noon), so the crash timing matches the mode; the chosen
+  time is in `request.time`.
+- `risk.score` (0–100) and each layer's `value` (0–1) follow guide Step 12: per meter of street,
+  ranked against the streets loaded around the start (0 = fewest reported problems, 1 = most),
+  averaged along the route by length. `heat` is `null` until heat data is loaded.
+- `crashes_passed`: crashes that hurt a pedestrian or cyclist on the streets the loop uses
+  (each street counted once; sidewalks count with their street). `streetlight_complaints_passed`
+  likewise, from 311.
+- If `text` is given, what it says wins over the form; the form fills in the rest.
+
+`GET /plan?text=...` or `GET /plan?lat=..&lon=..&km=5&mode=dark` still returns the fuller
+debugging shape above. Before putting the API online, set `RTB_ALLOWED_ORIGINS` to the site's
+address.
+
+## How it works (for the slides)
+
+- **Risk per block, per hour:** severity-weighted crashes per 100 m (a crash that hurt a
+  pedestrian or cyclist counts 5x a car-only crash, a death 25x), pulled toward the area average
+  for blocks with little data (empirical Bayes) so one crash on a tiny block doesn't look extreme,
+  and spread over the hours of the day. Unknown crash times (logged as 00:00) are spread evenly.
+- **After dark:** decided by the sun's real position; 311 streetlight complaints per 100 m add risk.
+- **Sidewalks and crossings** take their street's risk; **car-free paths** (parks, greenways) get
+  the park bonus by day and count as poorly lit at night.
+- **Crash model (Step 20):** one row per block per quarter; features only from earlier quarters;
+  trained on older quarters, tested on the 2 newest; logistic regression and gradient boosting vs.
+  the rule "had an injury crash last year"; precision, recall, average precision; errors by
+  borough. Its predictions are blended with each block's own history in the route risk.
+- **Loops:** triangle loops in 12 directions, cost = length x (1 + risk), reused blocks cost 4x,
+  resized to within 10% of the distance; the lowest-risk one wins.
+- **AI:** Gemini (Claude as automatic backup) reads the request and writes the explanation from
+  the facts only; NYC GeoSearch finds the start place; rules take over if every AI fails.
+
+First real result (Manhattan, risk formula before the Step 20 model): the 10% of street length
+ranked riskiest held 73% of the pedestrians and cyclists hurt in the next 3 months (Sep-Dec 2026),
+vs. 62% ranking by raw crash counts and about 10% at random.
+
+Step 20 model on the real Manhattan data (`reports/risk_model_report.md`): tested on the 2 newest
+quarters it never saw (Jun-Dec 2026). With the same number of flags, gradient boosting caught 58%
+of the blocks that went on to have a pedestrian or cyclist injury crash, against 52% for the rule
+"had an injury crash in the last year" (average precision 0.246 vs 0.158). Only 3% of
+block-quarters had one, so accuracy alone would mislead. A modest gain: history only goes so far,
+and foot-traffic counts would help most.
+
+## Commands
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env                                   # then fill it in
+python scripts/plan_route.py --pitch                   # 5 km from BMCC, 7 AM vs 9 PM + route_map.html
+python scripts/plan_route.py --pitch --start "Prospect Park"
+python scripts/train_risk_model.py                     # Step 20 report + scores for the planner
+python scripts/compare_modes.py                        # Step 19 weight versions
+python scripts/validate_risk.py                        # holdout test of the risk formula
+python -m pytest -q                                    # tests, no database needed
+uvicorn rtb.api:app --port 8001                        # web API
+```
+
+## Known limits (say them out loud: Ethics & Equity)
+
+- Crashes are police-reported; 311 shows where people **report** broken lights, not every broken
+  light, so neighborhoods that report less look better lit than they are.
+- No foot-traffic data: a busy block with many runners can look riskier than a quiet one.
+- Risk is relative and historical. The app says "fewer reported crashes", never "safe".
+- Park paths are assumed less lit at night; there is no park-lighting data yet.
+- Near a borough edge or the water, a loop can come out shorter or squarer than asked; the
+  response then includes a warning with the real length.
+- Heat mode has weights but no heat data loaded yet. "End at a track" isn't supported yet.

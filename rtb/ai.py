@@ -1,0 +1,319 @@
+"""The AI layer: turn a typed request into route settings, and explain the chosen route.
+
+Works with Gemini, Claude, OpenAI and OpenRouter. Put any of these in .env:
+    GEMINI_API_KEY=...                          (optional: GEMINI_MODEL, default below)
+    ANTHROPIC_API_KEY=...                       (optional: ANTHROPIC_MODEL, default below)
+    OPENAI_API_KEY=...                          (optional: OPENAI_MODEL, default below)
+    OPENROUTER_API_KEY=... and OPENROUTER_MODEL=<slug from openrouter.ai/models>
+    LLM_PROVIDER=gemini|anthropic|openai|openrouter|none  (optional: use only this one)
+
+Every provider with a key is tried in that order, so OpenRouter backs up Gemini if Gemini is
+down or out of free quota. If all fail, simple rules take over, so the demo never breaks. Each call sends a few hundred tokens: well under a cent.
+Keys stay in .env, which git ignores. Never paste a key into code.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+import requests
+
+from rtb.sun import NYC_TZ, is_dark
+
+GEMINI_DEFAULT_MODEL = "gemini-3.8-flash"  # listed with a free tier on aistudio.google.com/docs/pricing (Dec 2026)
+OPENAI_DEFAULT_MODEL = "gpt-5.6-luna"
+ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5"
+TIMEOUT_S = 20
+
+# Start points known by name without a lookup. Anything else is looked up with NYC GeoSearch
+# (NYC Planning's free address search, no key), and the app can also pass a map click.
+PLACES = {
+    "bmcc": ("BMCC (199 Chambers St)", 40.7180, -74.0119),
+    "borough of manhattan community college": ("BMCC (199 Chambers St)", 40.7180, -74.0119),
+}
+DEFAULT_PLACE = "bmcc"
+GEOSEARCH_URL = "https://geosearch.planninglabs.nyc/v2/search"
+NYC_BOUNDS = (40.49, -74.27, 40.92, -73.68)  # south, west, north, east (generous box)
+KM_PER_MILE = 1.609344
+MIN_MILES, MAX_MILES, DEFAULT_MILES = 0.5, 8.0, 5 / KM_PER_MILE  # default 5 km (guide Step 22)
+
+
+@dataclass
+class RouteRequest:
+    start_name: str
+    lat: float
+    lon: float
+    miles: float
+    when: datetime
+    dark: bool
+    avoid_busy: bool
+    prefer_parks: bool = False
+    end_at_track: bool = False
+    text: str = ""
+    parsed_by: str = "rules"
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def km(self) -> float:
+        return self.miles * KM_PER_MILE
+
+    @property
+    def safety(self) -> float:
+        """How hard the router avoids risk: 1 normally, 2 when asked to avoid busy roads."""
+        return 2.0 if self.avoid_busy else 1.0
+
+
+def in_nyc(lat: float, lon: float) -> bool:
+    s, w, n, e = NYC_BOUNDS
+    return s <= lat <= n and w <= lon <= e
+
+
+def geocode(place: str) -> tuple[str, float, float] | None:
+    """(label, lat, lon) for an NYC place or address, or None if nothing is found.
+    Raises ValueError if the place is clearly outside NYC."""
+    r = requests.get(GEOSEARCH_URL, params={"text": place, "size": 1}, timeout=10)
+    r.raise_for_status()
+    features = r.json().get("features") or []
+    if not features:
+        return None
+    lon, lat = features[0]["geometry"]["coordinates"][:2]
+    if not in_nyc(lat, lon):
+        raise ValueError(f"'{place}' looks like it is outside New York City. "
+                         "Run the Block plans routes in the five boroughs only.")
+    return features[0]["properties"].get("label", place), float(lat), float(lon)
+
+
+# ---------- LLM plumbing ----------
+ORDER = ("gemini", "anthropic", "openai", "openrouter")
+
+
+def providers() -> list[str]:
+    """Providers to try, in order: the forced one, or every one that has a key."""
+    forced = os.getenv("LLM_PROVIDER", "").lower()
+    if forced == "none":
+        return []
+    have = {"gemini": bool(os.getenv("GEMINI_API_KEY")),
+            "anthropic": bool(os.getenv("ANTHROPIC_API_KEY")),
+            "openai": bool(os.getenv("OPENAI_API_KEY")),
+            "openrouter": bool(os.getenv("OPENROUTER_API_KEY") and os.getenv("OPENROUTER_MODEL"))}
+    if forced in have:
+        return [forced] if have[forced] else []
+    return [p for p in ORDER if have[p]]
+
+
+def _call(p: str, system: str, user: str) -> str:
+    if p == "gemini":
+        model = os.getenv("GEMINI_MODEL", GEMINI_DEFAULT_MODEL)
+        r = requests.post(
+            f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent",
+            headers={"x-goog-api-key": os.environ["GEMINI_API_KEY"]},
+            json={"systemInstruction": {"parts": [{"text": system}]},
+                  "contents": [{"role": "user", "parts": [{"text": user}]}],
+                  "generationConfig": {"responseMimeType": "application/json"}},
+            timeout=TIMEOUT_S)
+        r.raise_for_status()
+        return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+    if p == "anthropic":
+        r = requests.post(
+            "https://api.anthropic.com/v1/messages",
+            headers={"x-api-key": os.environ["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"},
+            json={"model": os.getenv("ANTHROPIC_MODEL", ANTHROPIC_DEFAULT_MODEL), "max_tokens": 600,
+                  "system": system + "\nReply with the JSON object only, no other text.",
+                  "messages": [{"role": "user", "content": user}]},
+            timeout=TIMEOUT_S)
+        r.raise_for_status()
+        text = "".join(b.get("text", "") for b in r.json()["content"] if b.get("type") == "text")
+        return text[text.find("{"): text.rfind("}") + 1]  # drop any stray words around the JSON
+    # OpenAI and OpenRouter share the same chat-completions format.
+    url, key, model = {
+        "openai": ("https://api.openai.com/v1/chat/completions", "OPENAI_API_KEY",
+                   os.getenv("OPENAI_MODEL", OPENAI_DEFAULT_MODEL)),
+        "openrouter": ("https://openrouter.ai/api/v1/chat/completions", "OPENROUTER_API_KEY",
+                       os.getenv("OPENROUTER_MODEL", "")),
+    }[p]
+    r = requests.post(url, headers={"Authorization": f"Bearer {os.environ[key]}"},
+                      json={"model": model, "response_format": {"type": "json_object"},
+                            "messages": [{"role": "system", "content": system},
+                                         {"role": "user", "content": user}]},
+                      timeout=TIMEOUT_S)
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"]
+
+
+def _llm_json(system: str, user: str) -> tuple[dict | None, str]:
+    """(JSON answer, provider that gave it). (None, "rules") if every provider fails."""
+    for p in providers():
+        try:
+            out = json.loads(_call(p, system, user))
+            if isinstance(out, dict):
+                return out, p
+        except Exception as error:  # network, quota, bad JSON: try the next one
+            print(f"[rtb.ai] {p} failed, trying the next option: {type(error).__name__}: {error}")
+    return None, "rules"
+
+
+# ---------- 1. Typed request -> settings (guide Step 22) ----------
+PARSE_SYSTEM = """You turn a runner's request into route settings for a running app in New York
+City. Answer with JSON only, using exactly these keys:
+{"start_place": string or null, "distance_km": number or null, "time_24h": "HH:MM" or null,
+ "day": "today" or "tomorrow", "avoid_busy_roads": true or false, "prefer_parks": true or false,
+ "end_at_track": true or false}
+Rules: start_place is the place or address exactly as written (a park, a school, a street
+corner, a neighborhood), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
+"tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
+If no time is given, time_24h is null (= now). avoid_busy_roads is true if they ask to avoid
+traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
+parks, greenways, paths or the waterfront (a park that is only the start place, like
+"from Washington Square Park", does not count). end_at_track is true if they want to finish at a
+running track. The request may be in any language and may be messy; do your best."""
+
+
+def _rules_parse(text: str) -> dict:
+    t = text.lower()
+    out: dict = {"start_place": None, "distance_km": None, "time_24h": None,
+                 "day": "tomorrow" if re.search(r"\b(tomorrow|mañana)\b", t) else "today",
+                 "avoid_busy_roads": bool(re.search(
+                     r"avoid|safest|safe|quiet|no traffic|busy|evitar|segur", t)),
+                 "prefer_parks": False,
+                 "end_at_track": bool(re.search(r"\btrack\b|pista", t))}
+    if m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(mi\b|mile|miles|milla)", t):
+        out["distance_km"] = round(float(m.group(1)) * KM_PER_MILE, 2)
+    elif m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(k\b|km|kilomet)", t):
+        out["distance_km"] = float(m.group(1))
+    if m := re.search(r"\b(\d{1,2})(?::(\d{2}))?\s*(am|pm|a\.m\.|p\.m\.)", t):
+        hour, minute = int(m.group(1)) % 12, int(m.group(2) or 0)
+        hour += 12 if m.group(3).startswith("p") else 0
+        out["time_24h"] = f"{hour:02d}:{minute:02d}"
+    elif m := re.search(r"\b([01]?\d|2[0-3]):([0-5]\d)\b", t):
+        out["time_24h"] = f"{int(m.group(1)):02d}:{m.group(2)}"
+    elif re.search(r"tonight|esta noche", t):
+        out["time_24h"] = "21:00"
+    elif re.search(r"evening|tarde", t):
+        out["time_24h"] = "19:00"
+    elif re.search(r"morning|sunrise", t):
+        out["time_24h"] = "07:00"
+    if m := re.search(r"\b(?:from|starting at|start at|near|desde|cerca de)\s+(.+?)"
+                      r"(?=\s+(?:at|tonight|this|tomorrow|today|in the|around|avoid|and|along|through|via|by|past|with|for|,)\b|[,.!?]|$)", t):
+        out["start_place"] = m.group(1).strip()
+    # "from Washington Square Park" names a start, not a wish to run through parks.
+    rest = t.replace(out["start_place"], " ") if out["start_place"] else t
+    out["prefer_parks"] = bool(re.search(r"park|greenway|waterfront|river|parque", rest))
+    return out
+
+
+def _start_point(place: str | None, notes: list[str], use_geocoder: bool) -> tuple[str, float, float]:
+    key = (place or "").lower().strip()
+    match = next((k for k in PLACES if key and (k in key or key in k)), None)
+    if not key or match:
+        return PLACES[match or DEFAULT_PLACE]
+    if use_geocoder:
+        try:
+            found = geocode(place)
+            if found:
+                return found
+            notes.append(f"Couldn't find '{place}' in NYC, starting at BMCC. Try an address, "
+                         "or click the map.")
+        except ValueError:
+            raise
+        except Exception as error:  # no internet etc.: keep going with the default start
+            print(f"[rtb.ai] geocoding failed: {type(error).__name__}: {error}")
+            notes.append(f"Couldn't look up '{place}' right now, starting at BMCC. Click the map "
+                         "to choose a start.")
+    return PLACES[DEFAULT_PLACE]
+
+
+def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
+                  use_geocoder: bool = True) -> RouteRequest:
+    """Step 22. Raises ValueError (friendly message) for a start place outside NYC."""
+    now = (now or datetime.now(NYC_TZ)).astimezone(NYC_TZ)
+    rules = _rules_parse(text)
+    llm, by = _llm_json(PARSE_SYSTEM, text) if use_llm else (None, "rules")
+    parsed = llm if isinstance(llm, dict) else rules
+    notes: list[str] = []
+
+    name, lat, lon = _start_point(parsed.get("start_place") or rules["start_place"], notes,
+                                  use_geocoder and bool(text))
+
+    # Each field: take the model's value if it is valid, else the rules' value, else a default.
+    km = DEFAULT_MILES * KM_PER_MILE
+    for candidate in (parsed.get("distance_km"), rules["distance_km"]):
+        try:
+            if candidate is not None and float(candidate) > 0:
+                km = float(candidate)
+                break
+        except (TypeError, ValueError):
+            continue
+    miles = km / KM_PER_MILE
+    if not MIN_MILES <= miles <= MAX_MILES:
+        clamped = min(max(miles, MIN_MILES), MAX_MILES)
+        notes.append(f"Distance set to {clamped * KM_PER_MILE:.1f} km (the app plans "
+                     f"{MIN_MILES * KM_PER_MILE:.0f} to {MAX_MILES * KM_PER_MILE:.0f} km loops).")
+        miles = clamped
+
+    when = now
+    for time_str in (parsed.get("time_24h"), rules["time_24h"]):
+        if time_str and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", str(time_str)):
+            h, m = (int(x) for x in str(time_str).split(":"))
+            when = now.replace(hour=h, minute=m, second=0, microsecond=0)
+            break
+    day = parsed.get("day") if parsed.get("day") in ("today", "tomorrow") else rules["day"]
+    if day == "tomorrow":
+        when += timedelta(days=1)
+
+    def flag(key: str) -> bool:
+        v = parsed.get(key)
+        return v if isinstance(v, bool) else rules[key]
+
+    end_at_track = flag("end_at_track")
+    if end_at_track:
+        notes.append("Ending at a running track isn't supported yet; tracks you pass are listed.")
+    return RouteRequest(start_name=name, lat=lat, lon=lon, miles=miles, when=when,
+                        dark=is_dark(when), avoid_busy=flag("avoid_busy_roads"),
+                        prefer_parks=flag("prefer_parks"), end_at_track=end_at_track,
+                        text=text, parsed_by=by, notes=notes)
+
+
+# ---------- 2. Route facts -> plain-English explanation (guide Step 23) ----------
+EXPLAIN_SYSTEM = """You explain a running route chosen by a route planner that avoids streets
+with many reported crashes. You get facts as JSON. Write 2 or 3 short sentences for the runner,
+in the same language as their request (English if there is no request). Use only the facts
+given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
+crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
+Answer as JSON: {"explanation": "..."}"""
+
+
+def _rules_explain(facts: dict) -> str:
+    """Backup template, built from the same facts, when no AI model answers."""
+    parts = [f"This {facts['route_km']} km loop from {facts['start']} "
+             f"(about {facts['minutes_at_6_min_per_km']} minutes) keeps to blocks with "
+             f"{facts['risk_reduction_pct']}% fewer reported crashes than the most direct loop"]
+    if facts.get("avoided_streets"):
+        parts[0] += f", skipping {', '.join(facts['avoided_streets'][:2])}"
+    parts[0] += "."
+    if facts.get("crash_hotspots_avoided"):
+        n = facts['crash_hotspots_avoided']
+        parts.append(f"It avoids {n} crash hotspot{'' if n == 1 else 's'} the direct loop "
+                     "passes.")
+    elif facts["plain_route_people_hurt_near_this_hour"] > facts["route_people_hurt_near_this_hour"]:
+        parts.append(f"In the {facts.get('history_period', 'past year')}, "
+                     f"{facts['route_people_hurt_near_this_hour']:.0f} people were hurt on these "
+                     f"blocks around this time of day, against "
+                     f"{facts['plain_route_people_hurt_near_this_hour']:.0f} on the direct loop.")
+    if facts.get("running_tracks_passed"):
+        parts.append(f"It passes {facts['running_tracks_passed'][0]}.")
+    if facts["dark"]:
+        parts.append("It will be dark, so blocks with reported broken streetlights count extra.")
+    return " ".join(parts)
+
+
+def explain_route(facts: dict, request_text: str = "", use_llm: bool = True) -> tuple[str, str]:
+    """(explanation, who wrote it: 'gemini' / 'anthropic' / 'openai' / 'openrouter' / 'rules')."""
+    if use_llm:
+        out, by = _llm_json(EXPLAIN_SYSTEM, json.dumps({"request": request_text, "facts": facts}))
+        if isinstance(out, dict) and isinstance(out.get("explanation"), str) and out["explanation"].strip():
+            return out["explanation"].strip(), by
+    return _rules_explain(facts), "rules"

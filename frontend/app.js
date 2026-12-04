@@ -33,6 +33,22 @@ const LAYERS = [
     heatMaxAtCityZoom: 8, // ~2.7x as many points as the crash layer, so a higher scale
     // Pale to night blue (#364FC7, the guide's colour).
     gradient: { 0.2: "#edf2ff", 0.4: "#bac8ff", 0.6: "#748ffc", 0.8: "#4c6ef5", 1.0: "#364FC7" },
+    hiddenStatus: "loads with After dark",
+  },
+  {
+    key: "crime",
+    table: "crime_complaints", // loaded by scripts/load_crime.py (violent crime outdoors, 2 years)
+    orderBy: "complaint_id",
+    filters: {},
+    label: "Violent-crime reports (NYPD)",
+    statusId: "status-crime",
+    // Off unless turned on in the layers menu: a crime map paints whole neighborhoods, and
+    // these reports partly measure where police patrol (see Data limits on the page).
+    visible: false,
+    heatMaxAtCityZoom: 6,
+    // Pale to plum (#862E9C).
+    gradient: { 0.2: "#f8f0fc", 0.4: "#eebefa", 0.6: "#da77f2", 0.8: "#ae3ec9", 1.0: "#862E9C" },
+    hiddenStatus: "turn on in the layers menu",
   },
 ];
 
@@ -323,7 +339,7 @@ function main() {
       heatLayers[layer.key].addTo(map);
       ensureLoaded(layer);
     } else {
-      setStatus(layer, "loads with After dark");
+      setStatus(layer, layer.hiddenStatus || "not shown");
     }
   }
 }

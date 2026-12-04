@@ -75,6 +75,13 @@ address.
   trained on older quarters, tested on the 2 newest; logistic regression and gradient boosting vs.
   the rule "had an injury crash last year"; precision, recall, average precision; errors by
   borough. Its predictions are blended with each block's own history in the route risk.
+- **Reported violent crime** (`crime_complaints`, from `scripts/load_crime.py`): NYPD
+  complaints of robbery, assault, sex crimes and murder in outdoor public places, per 100 m,
+  by hour, shrunk like crashes. Weighted by severity (murder 3, rape 2, other sex crimes 1.5,
+  robbery and felony assault 1, misdemeanor assault 0.5). It counts at half weight after dark,
+  and in any mode when the runner ticks "Avoid reported violent crime" or types something like
+  "avoid muggings". Kept light on purpose: complaints are higher where police patrol more,
+  so they partly measure policing. If the table is missing, routes work without it.
 - **Loops:** triangle loops in 12 directions, cost = length x (1 + risk), reused blocks cost 4x,
   resized to within 10% of the distance; the lowest-risk one wins.
 - **AI:** Gemini (Claude as automatic backup) reads the request and writes the explanation from

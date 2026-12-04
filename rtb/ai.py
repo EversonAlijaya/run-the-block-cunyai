@@ -61,6 +61,7 @@ class RouteRequest:
     avoid_busy: bool
     prefer_parks: bool = False
     end_at_track: bool = False
+    avoid_crime: bool = False
     text: str = ""
     parsed_by: str = "rules"
     notes: list[str] = field(default_factory=list)
@@ -211,7 +212,7 @@ PARSE_SYSTEM = """You turn a runner's request into route settings for a running 
 City. Answer with JSON only, using exactly these keys:
 {"start_place": string or null, "distance_km": number or null, "time_24h": "HH:MM" or null,
  "day": "today" or "tomorrow", "avoid_busy_roads": true or false, "prefer_parks": true or false,
- "end_at_track": true or false}
+ "end_at_track": true or false, "avoid_crime": true or false}
 Rules: start_place is the place or address exactly as written (a park, a school, a street
 corner, a neighborhood), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
 "tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
@@ -219,7 +220,9 @@ If no time is given, time_24h is null (= now). avoid_busy_roads is true if they 
 traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
 parks, greenways, paths or the waterfront (a park that is only the start place, like
 "from Washington Square Park", does not count). end_at_track is true if they want to finish at a
-running track. The request may be in any language and may be messy; do your best."""
+running track. avoid_crime is true if they worry about crime or personal safety from people
+(muggings, robbery, assault, "sketchy" or "unsafe" areas), not traffic. The request may be in
+any language and may be messy; do your best."""
 
 
 def _rules_parse(text: str) -> dict:
@@ -229,7 +232,10 @@ def _rules_parse(text: str) -> dict:
                  "avoid_busy_roads": bool(re.search(
                      r"avoid|safest|safe|quiet|no traffic|busy|evitar|segur", t)),
                  "prefer_parks": False,
-                 "end_at_track": bool(re.search(r"\btrack\b|pista", t))}
+                 "end_at_track": bool(re.search(r"\btrack\b|pista", t)),
+                 "avoid_crime": bool(re.search(
+                     r"crime|mugg|robb|assault|sketchy|unsafe (?:area|neighborhood|part)|"
+                     r"crimen|asalt|robo", t))}
     if m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(mi\b|mile|miles|milla)", t):
         out["distance_km"] = round(float(m.group(1)) * KM_PER_MILE, 2)
     elif m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(k\b|km|kilomet)", t):
@@ -324,6 +330,7 @@ def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
     return RouteRequest(start_name=name, lat=lat, lon=lon, miles=miles, when=when,
                         dark=is_dark(when), avoid_busy=flag("avoid_busy_roads"),
                         prefer_parks=flag("prefer_parks"), end_at_track=end_at_track,
+                        avoid_crime=flag("avoid_crime"),
                         text=text, parsed_by=by, notes=notes)
 
 
@@ -333,6 +340,8 @@ with many reported crashes. You get facts as JSON. Write 2 or 3 short sentences 
 in the same language as their request (English if there is no request). Use only the facts
 given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
 crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
+If crime_counted is true you may say the loop passes fewer police reports of violent crime;
+never call a street or neighborhood dangerous, bad or safe.
 Answer as JSON: {"explanation": "..."}"""
 
 
@@ -355,6 +364,11 @@ def _rules_explain(facts: dict) -> str:
                      f"{facts['plain_route_people_hurt_near_this_hour']:.0f} on the direct loop.")
     if facts.get("running_tracks_passed"):
         parts.append(f"It passes {facts['running_tracks_passed'][0]}.")
+    if facts.get("crime_counted") and (facts.get("plain_route_violent_crime_reports", 0)
+                                       > facts.get("route_violent_crime_reports", 0)):
+        parts.append(f"It passes {facts['route_violent_crime_reports']} police reports of violent "
+                     f"crime, against {facts['plain_route_violent_crime_reports']} on the direct "
+                     "loop.")
     if facts["dark"]:
         parts.append("It will be dark, so blocks with reported broken streetlights count extra.")
     return " ".join(parts)

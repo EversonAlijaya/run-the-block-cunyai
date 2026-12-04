@@ -45,6 +45,9 @@ class CityData:
     source: str = "database"
     # name, lat, lon of NYC Parks running tracks (optional)
     tracks: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(columns=["name", "lat", "lon"]))
+    # segment_id, complaint_date, complaint_time, offense: reported violent crime (optional)
+    crimes: pd.DataFrame = field(default_factory=lambda: pd.DataFrame(
+        columns=["segment_id", "complaint_date", "complaint_time", "offense"]))
 
 
 def split_segment_id(segments: pd.DataFrame) -> pd.DataFrame:
@@ -131,7 +134,8 @@ def load_from_db(engine=None, boroughs: list[str] | None = None) -> CityData:
         SELECT unique_key, segment_id, created_date, closed_date, descriptor
         FROM streetlight_complaints WHERE {seg_filter}"""), engine, params=params)
     tracks = _read_tracks(engine, "", {})
-    return CityData(segments=segments, crashes=crashes, lights=lights, tracks=tracks,
+    crimes = _read_crimes(engine, f"WHERE {seg_filter}", params)
+    return CityData(segments=segments, crashes=crashes, lights=lights, tracks=tracks, crimes=crimes,
                     source=f"database ({', '.join(boroughs) if boroughs else 'all of NYC'})")
 
 
@@ -144,6 +148,19 @@ def _read_tracks(engine, where_sql: str, params: dict) -> pd.DataFrame:
                            engine, params=params)
     except Exception:  # table missing or different shape: tracks are a bonus, not required
         return pd.DataFrame(columns=["name", "lat", "lon"])
+
+
+def _read_crimes(engine, where_sql: str, params: dict) -> pd.DataFrame:
+    """Reported violent crime matched to streets (scripts/load_crime.py), or an empty table if
+    it isn't loaded or readable yet: crime is an extra layer, routes work without it."""
+    from sqlalchemy import text
+
+    try:
+        return pd.read_sql(text(f"""SELECT segment_id, complaint_date, complaint_time, offense
+                                    FROM crime_complaints {where_sql}"""), engine, params=params)
+    except Exception as error:
+        print(f"[rtb.data] no crime layer: {type(error).__name__}: {error}")
+        return pd.DataFrame(columns=["segment_id", "complaint_date", "complaint_time", "offense"])
 
 
 def load_area(lat: float, lon: float, radius_m: float, engine=None) -> CityData:
@@ -175,8 +192,9 @@ def load_area(lat: float, lon: float, radius_m: float, engine=None) -> CityData:
         SELECT unique_key, segment_id, created_date, closed_date, descriptor
         FROM streetlight_complaints WHERE {in_area}"""), engine, params=box)
     tracks = _read_tracks(engine, f"AND location && {env}", box)
+    crimes = _read_crimes(engine, f"WHERE {in_area}", box)
     boroughs = ", ".join(sorted(segments["borough"].dropna().unique()))
-    return CityData(segments=segments, crashes=crashes, lights=lights, tracks=tracks,
+    return CityData(segments=segments, crashes=crashes, lights=lights, tracks=tracks, crimes=crimes,
                     source=f"database ({radius_m / 1000:.1f} km around the start, {boroughs})")
 
 
@@ -202,6 +220,7 @@ def synthetic_city(seed: int = 7) -> CityData:
     - "Danger Ave" (column 5) has many pedestrian crashes, mostly in the evening.
     - "Morning St" (row 4) has crashes mostly at 7 to 9 AM.
     - "Dark St" (row 10) has many streetlight complaints but few crashes.
+    - "Street 2" (row 2) has many reported violent crimes, mostly late at night.
     - A small park (top-right corner) has footpaths with no cars.
     """
     rng = np.random.default_rng(seed)
@@ -272,7 +291,19 @@ def synthetic_city(seed: int = 7) -> CityData:
             lights.append({"unique_key": f"l{len(lights)}", "segment_id": seg.segment_id,
                            "created_date": today - pd.Timedelta(days=int(rng.integers(0, 730))),
                            "closed_date": pd.NaT, "descriptor": "Street Light Out"})
+    crimes = []
+    for seg in segments.itertuples():
+        if not seg.is_street:
+            continue
+        n = rng.poisson(6) if seg.name == "Street 2" else rng.poisson(0.2)
+        for _ in range(n):
+            hour = rng.normal(23.0, 1.5) % 24
+            crimes.append({"segment_id": seg.segment_id,
+                           "complaint_date": (today - pd.Timedelta(days=int(rng.integers(0, 730)))).date(),
+                           "complaint_time": f"{int(hour):02d}:{int(hour % 1 * 60):02d}:00",
+                           "offense": "ROBBERY" if rng.random() < 0.5 else "FELONY ASSAULT"})
     park_lon, park_lat = pos(10, 14)
     tracks = pd.DataFrame([{"name": "Test Park Track", "lat": park_lat, "lon": park_lon}])
     return CityData(segments=segments, crashes=pd.DataFrame(crashes),
-                    lights=pd.DataFrame(lights), source="synthetic", tracks=tracks)
+                    lights=pd.DataFrame(lights), source="synthetic", tracks=tracks,
+                    crimes=pd.DataFrame(crimes))

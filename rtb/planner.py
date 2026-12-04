@@ -21,7 +21,7 @@ import pandas as pd
 
 from rtb import ai
 from rtb.data import CityData, load, load_area
-from rtb.risk import RiskModel
+from rtb.risk import MODES, RiskModel, crime_weight
 from rtb.router import Route, StreetGraph, plan_loop
 from rtb.sun import NYC_TZ, is_dark
 
@@ -119,7 +119,7 @@ def _tracks_near(route: Route, tracks, within_m: float = TRACK_NEAR_M) -> list[s
 
 
 def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, when: datetime,
-                  mode: str, hour: float) -> dict:
+                  mode: str, hour: float, avoid_crime: bool = False) -> dict:
     """Step 19: only real facts about the route, for the app panel and the AI explanation."""
     model: RiskModel = ctx["model"]
     names = model.segments["name"]
@@ -135,7 +135,11 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
     park_m = sum(lengths.get(sid, 0) for sid in route.segment_ids if model.carfree.get(sid, False))
     reduction = max(0.0, 1 - route.mean_risk / plain.mean_risk) if plain.mean_risk else 0.0
     km = route.length_m / 1000
-    return {
+    crime_counted = bool(getattr(model, "has_crime", False) and crime_weight(mode, avoid_crime))
+    sources = "police-reported crashes and 311 streetlight complaints"
+    if crime_counted:
+        sources = "police-reported crashes, 311 streetlight complaints and NYPD violent-crime reports"
+    facts = {
         "start": start_name,
         "time": when.strftime("%-I:%M %p, %a %b %-d"),
         "mode": mode,
@@ -154,15 +158,25 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
         "route_people_hurt_near_this_hour": model.hurt_near_hour(route.segment_ids, hour),
         "plain_route_people_hurt_near_this_hour": model.hurt_near_hour(plain.segment_ids, hour),
         "history_period": _period(model.history_months),
-        "data_note": (f"Based on police-reported crashes and 311 streetlight complaints from the "
-                      f"{_period(model.history_months)}."),
+        "data_note": f"Based on {sources} from the {_period(model.history_months)}.",
+        "crime_counted": crime_counted,
     }
+    if crime_counted:  # only when crime shaped the route, so the AI never mentions it otherwise
+        facts["route_violent_crime_reports"] = _reports(model, route)
+        facts["plain_route_violent_crime_reports"] = _reports(model, plain)
+    return facts
+
+
+def _reports(model: RiskModel, route: Route) -> int:
+    """Violent-crime reports on the streets of this route, each street counted once."""
+    streets = {model.parent_street.get(sid, sid) for sid in route.segment_ids}
+    return int(model.crime_reports.reindex(list(streets)).fillna(0).sum())
 
 
 def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
          km: float | None = None, miles: float | None = None, when: datetime | None = None,
          mode: str | None = None, avoid_busy: bool | None = None, prefer_parks: bool | None = None,
-         city: CityData | None = None, use_llm: bool = True, _keep: bool = False,
+         avoid_crime: bool | None = None, city: CityData | None = None, use_llm: bool = True, _keep: bool = False,
          start_name: str | None = None) -> dict:
     """Plan a lower-risk loop.
 
@@ -186,6 +200,8 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
         req.avoid_busy = avoid_busy
     if prefer_parks is not None:
         req.prefer_parks = prefer_parks
+    if avoid_crime is not None:
+        req.avoid_crime = avoid_crime
     mode = mode or ("dark" if req.dark else "day")
 
     target_m = req.miles * 1609.344
@@ -201,7 +217,8 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
                         "or squarer than asked.")
 
     hour = req.when.hour + req.when.minute / 60
-    risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
+    risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks,
+                             avoid_crime=req.avoid_crime)
     safe, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
     plain, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=0.0)
     for label, r in (("loop", safe), ("comparison loop", plain)):
@@ -211,7 +228,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
                             f"{'shorter' if off < 0 else 'longer'} than asked: the streets here "
                             "don't allow a closer fit.")
     facts = route_summary(safe, plain, ctx, start_name=req.start_name, when=req.when,
-                          mode=mode, hour=hour)
+                          mode=mode, hour=hour, avoid_crime=req.avoid_crime)
     explanation, explained_by = ai.explain_route(facts, req.text, use_llm=use_llm)
 
     result = {
@@ -219,7 +236,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
                     "km": round(req.miles * 1.609344, 2), "miles": round(req.miles, 2),
                     "when": req.when.isoformat(), "mode": mode, "dark": req.dark,
                     "avoid_busy": req.avoid_busy, "prefer_parks": req.prefer_parks,
-                    "parsed_by": req.parsed_by},
+                    "avoid_crime": req.avoid_crime, "parsed_by": req.parsed_by},
         "route": _route_json(safe),
         "plain_route": _route_json(plain),
         "facts": facts,
@@ -253,7 +270,7 @@ def _length_weighted_rank(values: pd.Series, lengths: pd.Series) -> pd.Series:
     return ranks.groupby(order).transform("mean").reindex(values.index)
 
 
-def _app_route(route: Route, ctx: dict, ranks: dict, hour: int) -> dict:
+def _app_route(route: Route, ctx: dict, ranks: dict, hour: int, counted: list[str]) -> dict:
     model: RiskModel = ctx["model"]
     lengths = model.segments["length_m"].reindex(route.segment_ids).fillna(0).to_numpy(dtype=float)
     total_len = lengths.sum() or 1.0
@@ -266,6 +283,9 @@ def _app_route(route: Route, ctx: dict, ranks: dict, hour: int) -> dict:
     streets = {model.parent_street.get(sid, sid) for sid in route.segment_ids}
     crashes = int(model.injury_crashes.reindex(list(streets)).fillna(0).sum())
     lights = int(model.light_complaints.reindex(list(streets)).fillna(0).sum())
+    crime = None
+    if "crime" in ranks:  # only where crime data is loaded
+        crime = {"value": round(mean_rank("crime"), 2), "count": _reports(model, route)}
     km = route.length_m / 1000
     return {
         "coordinates": [[round(lat, 6), round(lon, 6)] for lat, lon in route.coords],
@@ -276,8 +296,10 @@ def _app_route(route: Route, ctx: dict, ranks: dict, hour: int) -> dict:
             "layers": {
                 "crash": {"value": round(mean_rank("crash"), 2), "count": crashes},
                 "lighting": {"value": round(mean_rank("lighting"), 2), "count": lights},
+                "crime": crime,
                 "heat": None,
             },
+            "counted": counted,  # the layers that shaped this route in this mode
         },
         "crashes_passed": crashes,
         "streetlight_complaints_passed": lights,
@@ -316,6 +338,8 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         kwargs["prefer_parks"] = bool(prefs.get("prefer_parks"))
     if not said.get("avoid_busy_roads"):
         kwargs["avoid_busy"] = bool(prefs.get("avoid_busy_roads"))
+    if not said.get("avoid_crime"):
+        kwargs["avoid_crime"] = bool(prefs.get("avoid_crime"))
 
     if "start" in kwargs:
         kwargs["start_name"] = name
@@ -327,8 +351,15 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
              "lighting": _length_weighted_rank(model.light_index, lengths),
              "total": _length_weighted_rank(risk, lengths)}
-    ours, short = _app_route(route, ctx, ranks, hour), _app_route(plain, ctx, ranks, hour)
+    if getattr(model, "has_crime", False):
+        ranks["crime"] = _length_weighted_rank(model.crime_index[hour], lengths)
     req = result["request"]
+    weights = MODES[req["mode"]]
+    counted = [name for name in ("crash", "lighting") if weights[name] > 0]
+    if "crime" in ranks and crime_weight(req["mode"], req["avoid_crime"]) > 0:
+        counted.append("crime")
+    ours = _app_route(route, ctx, ranks, hour, counted)
+    short = _app_route(plain, ctx, ranks, hour, counted)
     end_at_track = bool(prefs.get("end_at_track")) or bool(said.get("end_at_track"))
     warnings = notes + result["warnings"]
     if end_at_track and not any("track" in w.lower() for w in warnings):
@@ -341,7 +372,8 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
             "mode": "night" if req["mode"] == "dark" else req["mode"],
             "time": req["when"],
             "preferences": {"avoid_busy_roads": req["avoid_busy"],
-                            "prefer_parks": req["prefer_parks"], "end_at_track": end_at_track},
+                            "prefer_parks": req["prefer_parks"], "end_at_track": end_at_track,
+                            "avoid_crime": req["avoid_crime"]},
         },
         "route": ours,
         "shortest": short,

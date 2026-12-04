@@ -102,7 +102,11 @@ async function fetchPage(config, layer, offset, countRows) {
     limit: String(PAGE_SIZE),
     offset: String(offset),
   });
-  const headers = { apikey: config.key, Authorization: `Bearer ${config.key}` };
+  // New publishable keys (sb_publishable_...) go on the apikey header only: they are not
+  // JWTs, and Supabase rejects them as "Authorization: Bearer". The legacy anon key is a
+  // JWT (starts with "eyJ") and is sent on both, as Supabase expects for that key.
+  const headers = { apikey: config.key };
+  if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
   if (countRows) headers.Prefer = "count=exact"; // ask for the total once, on the first page
 
   const response = await fetch(`${config.url}/rest/v1/${layer.table}?${params}`, { headers });

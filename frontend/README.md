@@ -7,9 +7,13 @@ No build step and no npm: plain HTML, CSS and JavaScript, with Leaflet and the
 
 ## Run it
 
-1. Copy `config.example.js` to `config.js` in this folder, then fill in the **Project URL**
-   and the **anon public** key from Supabase → Project Settings → API. `config.js` is
-   git-ignored. Never use the `service_role` key or the database password here.
+1. Copy `config.example.js` to `config.js` in this folder, then fill in:
+   - **Project URL**: in the Supabase dashboard, click **Connect** at the top of the project.
+   - **Key**: **Settings → API Keys**, then use the **publishable** key
+     (`sb_publishable_...`) or the legacy **anon** key (starts with `eyJ`).
+
+   `config.js` is git-ignored. Never use the secret / `service_role` key or the database
+   password here.
 2. Serve the folder (opening `index.html` straight from disk can block the requests):
 
    ```bash

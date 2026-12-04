@@ -1,4 +1,5 @@
-// NYC heatmap of crashes and 311 streetlight complaints, read straight from Supabase.
+// The map, plus two background heat layers read straight from Supabase: crashes that hurt
+// a pedestrian or cyclist, and 311 streetlight complaints. Routes are drawn by ui.js.
 //
 // Supabase puts a web API (PostgREST) in front of every table. We ask it for just the
 // latitude and longitude of each row, a page at a time, and draw them as heat layers.
@@ -14,24 +15,24 @@ const LAYERS = [
       or: "(number_of_pedestrians_injured.gt.0,number_of_pedestrians_killed.gt.0," +
           "number_of_cyclist_injured.gt.0,number_of_cyclist_killed.gt.0)",
     },
-    label: "Crashes that hurt a pedestrian or cyclist",
+    label: "Crash hotspots (pedestrian or cyclist hurt)",
     statusId: "status-crashes",
     visible: true,
     heatMaxAtCityZoom: 4, // see "Heat colouring" below
-    // From faint yellow to deep red as crashes pile up.
-    gradient: { 0.2: "#ffffb2", 0.4: "#fecc5c", 0.6: "#fd8d3c", 0.8: "#f03b20", 1.0: "#d7191c" },
+    // Pale to crash orange (#E8590C, the guide's colour) as crashes pile up.
+    gradient: { 0.2: "#fff4e6", 0.4: "#ffd8a8", 0.6: "#ffa94d", 0.8: "#fd7e14", 1.0: "#E8590C" },
   },
   {
     key: "lights",
     table: "streetlight_complaints", // loaded by scripts/load_streetlights.py (all of NYC, 2 years)
     orderBy: "unique_key",
     filters: {},
-    label: "Streetlight complaints",
+    label: "Dark streets (streetlight complaints)",
     statusId: "status-lights",
     visible: false,
     heatMaxAtCityZoom: 8, // ~2.7x as many points as the crash layer, so a higher scale
-    // From pale green to deep blue.
-    gradient: { 0.2: "#ffffcc", 0.4: "#a1dab4", 0.6: "#41b6c4", 0.8: "#2c7fb8", 1.0: "#253494" },
+    // Pale to night blue (#364FC7, the guide's colour).
+    gradient: { 0.2: "#edf2ff", 0.4: "#bac8ff", 0.6: "#748ffc", 0.8: "#4c6ef5", 1.0: "#364FC7" },
   },
 ];
 
@@ -54,11 +55,10 @@ function heatMaxFor(zoom, maxAtCityZoom) {
 const urlParams = new URLSearchParams(window.location.search);
 const startLat = Number(urlParams.get("lat")), startLng = Number(urlParams.get("lng"));
 const startZoom = Number(urlParams.get("z"));
-// Optional layers to show at start, e.g. ?show=lights or ?show=crashes,lights
-if (urlParams.has("show")) {
-  const show = urlParams.get("show").split(",");
-  LAYERS.forEach((layer) => { layer.visible = show.includes(layer.key); });
-}
+// Optional layers to show at start, e.g. ?show=lights or ?show=crashes,lights. Without it,
+// the mode buttons decide (ui.js): after dark also shows the streetlight layer.
+const showFromUrl = urlParams.has("show") ? urlParams.get("show").split(",") : null;
+if (showFromUrl) LAYERS.forEach((layer) => { layer.visible = showFromUrl.includes(layer.key); });
 
 const map = L.map("map", { preferCanvas: true }).setView(
   urlParams.has("lat") && urlParams.has("lng") && Number.isFinite(startLat) && Number.isFinite(startLng)
@@ -74,7 +74,18 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     'Data: <a href="https://opendata.cityofnewyork.us/">NYC Open Data</a>',
 }).addTo(map);
 
-const layersControl = L.control.layers(null, null, { collapsed: false }).addTo(map);
+const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
+
+// Heat layers by key, once loaded; ui.js switches them per mode through setHeatVisible.
+const heatLayers = {};
+function setHeatVisible(key, visible) {
+  const layer = LAYERS.find((l) => l.key === key);
+  if (!layer || showFromUrl) return; // a ?show= link wins over the mode buttons
+  layer.visible = visible;
+  const heat = heatLayers[key];
+  if (heat && visible && !map.hasLayer(heat)) heat.addTo(map);
+  if (heat && !visible && map.hasLayer(heat)) map.removeLayer(heat);
+}
 
 // ---------- Status panel ----------
 function setStatus(layer, text) {
@@ -119,8 +130,12 @@ async function fetchPage(config, layer, offset, countRows) {
 
   const response = await fetch(`${config.url}/rest/v1/${layer.table}?${params}`, { headers });
   if (!response.ok) {
+    // Supabase errors are JSON like {"code":"42501","message":"permission denied for table x",...}:
+    // show just the message, so it fits in the legend.
     const body = await response.text();
-    throw new Error(`${layer.table}: HTTP ${response.status} ${body.slice(0, 200)}`);
+    let detail = body.slice(0, 160);
+    try { detail = JSON.parse(body).message || detail; } catch (_) { /* not JSON */ }
+    throw new Error(`${layer.table}: HTTP ${response.status}, ${detail}`);
   }
   const rows = await response.json();
   // Content-Range looks like "0-999/81455": the number after the slash is the total.
@@ -178,6 +193,7 @@ async function loadLayer(config, layer) {
   });
   map.on("zoomend", () => heat.setOptions({ max: heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom) }));
   layersControl.addOverlay(heat, layer.label);
+  heatLayers[layer.key] = heat;
   if (layer.visible) heat.addTo(map);
   setStatus(layer, `${rows.length.toLocaleString()} points`);
 }
@@ -201,5 +217,8 @@ async function main() {
     showMessage("Could not load: " + failures.map(([r]) => r.reason.message).join("\n"), true);
   }
 }
+
+// Shared with plan.js and ui.js.
+window.RTB = { map, layersControl, setHeatVisible, readConfig };
 
 main();

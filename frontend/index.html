@@ -3,25 +3,143 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Run the Block: NYC crashes and streetlight complaints</title>
+  <title>Run the Block</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
         crossorigin="anonymous">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div id="map"></div>
+  <header id="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Run the Block</h1>
+        <p class="tagline">Running loops with fewer reported crashes, anywhere in NYC</p>
+      </div>
+    </div>
+    <div id="modes" role="radiogroup" aria-label="Running conditions">
+      <button type="button" class="mode" data-mode="day" role="radio" aria-checked="true">Daytime</button>
+      <button type="button" class="mode" data-mode="night" role="radio" aria-checked="false">After dark</button>
+      <button type="button" class="mode" data-mode="heat" role="radio" aria-checked="false">Heat advisory</button>
+    </div>
+  </header>
 
-  <aside id="panel">
-    <h1>Run the Block</h1>
-    <p class="subtitle">NYC, last 2 years</p>
-    <ul id="status">
-      <li id="status-crashes"><span class="swatch crashes"></span>Crashes that hurt a pedestrian or cyclist: <span class="value">waiting…</span></li>
-      <li id="status-lights"><span class="swatch lights"></span>Streetlight complaints: <span class="value">waiting…</span></li>
-    </ul>
-    <p id="message" hidden></p>
-    <p class="hint">Use the layer button (top right) to switch layers on and off.</p>
-  </aside>
+  <main id="layout">
+    <!-- Left: what the runner wants -->
+    <form id="planner" class="panel" autocomplete="off">
+      <section>
+        <label for="ask" class="section-title">Ask in plain English</label>
+        <textarea id="ask" rows="3"
+                  placeholder="e.g. A 5K loop from BMCC tonight, through parks if possible"></textarea>
+      </section>
+
+      <section>
+        <label for="start" class="section-title">Start address</label>
+        <input id="start" type="text" value="199 Chambers St (BMCC)" placeholder="Any NYC address">
+      </section>
+
+      <section>
+        <span class="section-title" id="distance-label">Distance</span>
+        <div id="distances" class="segmented" role="radiogroup" aria-labelledby="distance-label">
+          <button type="button" data-km="3" role="radio" aria-checked="false">3K</button>
+          <button type="button" data-km="5" role="radio" aria-checked="true">5K</button>
+          <button type="button" data-km="10" role="radio" aria-checked="false">10K</button>
+          <button type="button" data-km="other" role="radio" aria-checked="false">Other</button>
+        </div>
+        <div id="other-distance" hidden>
+          <input id="other-km" type="number" min="1" max="30" step="0.5" value="8" aria-label="Distance in km">
+          <span>km</span>
+        </div>
+      </section>
+
+      <section>
+        <span class="section-title">Preferences</span>
+        <label class="check"><input type="checkbox" name="avoid_busy_roads" checked> Avoid busy roads</label>
+        <label class="check"><input type="checkbox" name="prefer_parks"> Prefer parks and greenways</label>
+        <label class="check"><input type="checkbox" name="end_at_track"> End at a running track</label>
+      </section>
+
+      <button id="find" type="submit">Find my route</button>
+      <p id="plan-message" class="note" hidden></p>
+    </form>
+
+    <!-- Middle: the map -->
+    <div id="map-wrap">
+      <div id="map"></div>
+      <div id="map-legend" class="map-card">
+        <div class="legend-row"><span class="line route"></span>Your route</div>
+        <div class="legend-row"><span class="line shortest"></span>Shortest loop</div>
+        <div class="legend-row" id="status-crashes"><span class="swatch crashes"></span>Injury crashes: <span class="value">waiting…</span></div>
+        <div class="legend-row" id="status-lights"><span class="swatch lights"></span>Streetlight complaints: <span class="value">waiting…</span></div>
+        <p id="message" hidden></p>
+      </div>
+    </div>
+
+    <!-- Right: why this route -->
+    <aside id="results" class="panel">
+      <div id="empty-state">
+        <p class="section-title">Your route</p>
+        <p class="muted">Pick a start and a distance, then press <strong>Find my route</strong>.</p>
+      </div>
+
+      <div id="route-results" hidden>
+        <section id="score-card">
+          <p class="section-title">Route risk score</p>
+          <div class="score-line">
+            <span id="score" class="score">–</span><span class="score-max">/ 100</span>
+          </div>
+          <p class="muted small">Lower means fewer reported problems along the way.</p>
+          <p id="route-facts" class="facts"></p>
+        </section>
+
+        <section>
+          <p class="section-title">By layer</p>
+          <div class="bar-row" data-layer="crash">
+            <div class="bar-label"><span>Crashes</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <div class="bar-row" data-layer="lighting">
+            <div class="bar-label"><span>Dark streets</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <div class="bar-row" data-layer="heat">
+            <div class="bar-label"><span>Heat</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+        </section>
+
+        <section class="box">
+          <p class="section-title">Why this route</p>
+          <p id="why"></p>
+        </section>
+
+        <section>
+          <p class="section-title">Compared with the shortest loop</p>
+          <table id="comparison">
+            <thead><tr><th></th><th>This route</th><th>Shortest</th></tr></thead>
+            <tbody>
+              <tr data-row="length"><th>Distance</th><td></td><td></td></tr>
+              <tr data-row="minutes"><th>Time</th><td></td><td></td></tr>
+              <tr data-row="crashes"><th>Injury crashes passed</th><td></td><td></td></tr>
+              <tr data-row="score"><th>Risk score</th><td></td><td></td></tr>
+            </tbody>
+          </table>
+          <p id="comparison-line" class="facts"></p>
+        </section>
+      </div>
+
+      <section class="box limits">
+        <p class="section-title">Data limits</p>
+        <ul>
+          <li><strong>Crashes are police-reported.</strong> Crashes nobody reported to the police are missing.</li>
+          <li><strong>311 depends on who reports.</strong> Some blocks complain about broken streetlights more than others, so few complaints doesn't always mean good lighting.</li>
+          <li><strong>No foot-traffic data.</strong> A busy street can show more crashes just because more people are on it.</li>
+          <li><strong>Fewer reported crashes, not guaranteed safety.</strong> Routes avoid streets with more reported problems. No route is guaranteed safe.</li>
+        </ul>
+      </section>
+    </aside>
+  </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
@@ -29,8 +147,11 @@
   <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"
           integrity="sha384-mFKkGiGvT5vo1fEyGCD3hshDdKmW3wzXW/x+fWriYJArD0R3gawT6lMvLboM22c0"
           crossorigin="anonymous"></script>
-  <!-- config.js holds the Supabase URL and anon key. It is git-ignored: copy config.example.js. -->
+  <!-- config.js holds the Supabase URL and key, and later the /plan URL. Git-ignored: copy config.example.js. -->
   <script src="config.js" onerror="window.RTB_CONFIG_MISSING = true"></script>
+  <script src="fake_plans.js"></script>
   <script src="app.js"></script>
+  <script src="plan.js"></script>
+  <script src="ui.js"></script>
 </body>
 </html>

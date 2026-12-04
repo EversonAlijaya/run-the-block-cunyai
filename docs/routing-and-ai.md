@@ -40,11 +40,27 @@ result = plan(start=(lat, lon), km=5, mode="dark", prefer_parks=True)  # buttons
 there yet): show `str(error)`. Wrap calls in `st.spinner`: the first request in a new area loads
 its streets (a few seconds); later ones reuse them.
 
-## For a web page (Leaflet)
+## For the app page (`frontend/`, Leaflet)
 
-`uvicorn rtb.api:app --port 8000`, then
-`GET /plan?text=...` or `GET /plan?lat=..&lon=..&km=5&mode=dark&prefer_parks=true`.
-Same JSON as above. Before putting it online, set `RTB_ALLOWED_ORIGINS` to the site's address.
+Run `uvicorn rtb.api:app --port 8000` and set `planUrl: "http://localhost:8000/plan"` in
+`frontend/config.js`. The page POSTs the JSON described in `frontend/README.md` ("The /plan
+API") and gets that exact shape back: `request`, `route`, `shortest`, `comparison`,
+`explanation`, `warnings`. Problems come back as `{"error": "..."}`.
+
+- `mode`: `"day"`, `"night"` or `"heat"`. Pressing After dark at noon plans for 9 PM tonight
+  (and Daytime after dark plans for noon), so the crash timing matches the mode; the chosen
+  time is in `request.time`.
+- `risk.score` (0–100) and each layer's `value` (0–1) follow guide Step 12: per meter of street,
+  ranked against the streets loaded around the start (0 = fewest reported problems, 1 = most),
+  averaged along the route by length. `heat` is `null` until heat data is loaded.
+- `crashes_passed`: crashes that hurt a pedestrian or cyclist on the streets the loop uses
+  (each street counted once; sidewalks count with their street). `streetlight_complaints_passed`
+  likewise, from 311.
+- If `text` is given, what it says wins over the form; the form fills in the rest.
+
+`GET /plan?text=...` or `GET /plan?lat=..&lon=..&km=5&mode=dark` still returns the fuller
+debugging shape above. Before putting the API online, set `RTB_ALLOWED_ORIGINS` to the site's
+address.
 
 ## How it works (for the slides)
 
@@ -89,5 +105,6 @@ uvicorn rtb.api:app --port 8000                        # web API
 - No foot-traffic data: a busy block with many runners can look riskier than a quiet one.
 - Risk is relative and historical. The app says "fewer reported crashes", never "safe".
 - Park paths are assumed less lit at night; there is no park-lighting data yet.
-- Near a borough edge or the water, a loop can come out shorter or squarer than asked.
+- Near a borough edge or the water, a loop can come out shorter or squarer than asked; the
+  response then includes a warning with the real length.
 - Heat mode has weights but no heat data loaded yet. "End at a track" isn't supported yet.

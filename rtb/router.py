@@ -151,7 +151,7 @@ def plan_loop(g: StreetGraph, lat: float, lon: float, target_m: float, risk: pd.
         bearing = i * 360 / N_DIRECTIONS
         radius = target_m / (3 * GRID_DETOUR)
         route = None
-        for _ in range(4):
+        for _ in range(6):
             try:
                 route = _to_route(g, _loop(g, start, bearing, radius, risk_d, safety), risk_d, bearing, safety)
             except nx.NetworkXNoPath:
@@ -169,7 +169,11 @@ def plan_loop(g: StreetGraph, lat: float, lon: float, target_m: float, risk: pd.
     def length_error(r: Route) -> float:
         return abs(r.length_m / target_m - 1)
 
-    close = [r for r in candidates if length_error(r) <= LENGTH_TOLERANCE * 1.5] or candidates
+    # Guide Step 18: keep the loop within 10% of the target. Only if no direction manages
+    # that (near water or the edge of the loaded streets) accept 15%, then anything.
+    close = ([r for r in candidates if length_error(r) <= LENGTH_TOLERANCE]
+             or [r for r in candidates if length_error(r) <= LENGTH_TOLERANCE * 1.5]
+             or candidates)
     if safety > 0:
         best = min(close, key=lambda r: r.mean_risk * (1 + length_error(r)))
     else:

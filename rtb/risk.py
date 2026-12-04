@@ -166,6 +166,7 @@ class RiskModel:
         self.people_hurt = hurt.groupby(crashes["segment_id"]).sum().reindex(seg.index).fillna(0)
         injury_crashes = (hurt > 0).groupby(crashes["segment_id"]).sum().reindex(seg.index).fillna(0)
         self.hotspots = set(injury_crashes[injury_crashes >= HOTSPOT_MIN_INJURY_CRASHES].index)
+        self.injury_crashes = injury_crashes  # crashes that hurt a pedestrian or cyclist
         hours = _hours(crashes["crash_time"])
         self._crash_hours = pd.DataFrame({"segment_id": crashes["segment_id"].to_numpy(),
                                           "hour": hours, "hurt": hurt.to_numpy()})

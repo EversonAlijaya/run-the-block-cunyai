@@ -23,10 +23,13 @@ from contextlib import asynccontextmanager
 from datetime import datetime
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
-from rtb.planner import plan, prepare
+from rtb.planner import plan, plan_for_app, prepare
 from rtb.sun import NYC_TZ
 
 load_dotenv()  # read .env before /health reports which AI keys are set
@@ -46,9 +49,18 @@ app = FastAPI(title="Run the Block route API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[o.strip() for o in os.getenv("RTB_ALLOWED_ORIGINS", "*").split(",")],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.exception_handler(RequestValidationError)
+async def friendly_validation_error(_request: Request, exc: RequestValidationError):
+    """Bad input -> {"error": "..."} (what the app page shows), plus FastAPI's usual detail."""
+    first = exc.errors()[0] if exc.errors() else {}
+    field = ".".join(str(x) for x in first.get("loc", []) if x not in ("body", "query"))
+    message = f"{field}: {first.get('msg', 'invalid value')}" if field else first.get("msg", "Invalid request")
+    return JSONResponse({"error": message, "detail": exc.errors()}, status_code=422)
 
 
 @app.get("/health")
@@ -85,3 +97,37 @@ def plan_route(
                     use_llm=ai)
     except ValueError as error:  # e.g. start point outside the loaded streets
         raise HTTPException(422, str(error)) from error
+
+
+# ---------- POST /plan: the app page's contract (frontend/README.md, "The /plan API") ----------
+
+class StartIn(BaseModel):
+    address: str | None = Field(None, max_length=200)
+
+
+class PreferencesIn(BaseModel):
+    avoid_busy_roads: bool = False
+    prefer_parks: bool = False
+    end_at_track: bool = False
+
+
+class PlanIn(BaseModel):
+    text: str | None = Field(None, max_length=300)
+    start: StartIn = StartIn()
+    distance_km: float = Field(5, ge=1, le=13)
+    mode: str = Field("day", pattern="^(day|night|dark|heat)$")
+    preferences: PreferencesIn = PreferencesIn()
+
+
+@app.post("/plan")
+def plan_route_for_app(body: PlanIn, ai: bool = Query(True, description="false = rules only")):
+    """Same planner, answered in the shape the app page expects. Problems come back as
+    {"error": "..."} so the page can show them."""
+    try:
+        return plan_for_app(body.model_dump(), use_llm=ai)
+    except ValueError as error:  # outside NYC, no streets loaded there, bad field
+        return JSONResponse({"error": str(error)}, status_code=422)
+    except Exception as error:  # keep the page usable; details go to the server log
+        print(f"[rtb.api] /plan failed: {type(error).__name__}: {error}")
+        return JSONResponse({"error": "The route planner hit a problem. Try again, or pick "
+                                      "another start point."}, status_code=500)

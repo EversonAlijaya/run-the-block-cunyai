@@ -167,7 +167,8 @@ corner, a neighborhood), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a
 "tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
 If no time is given, time_24h is null (= now). avoid_busy_roads is true if they ask to avoid
 traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
-parks, greenways, paths or the waterfront. end_at_track is true if they want to finish at a
+parks, greenways, paths or the waterfront (a park that is only the start place, like
+"from Washington Square Park", does not count). end_at_track is true if they want to finish at a
 running track. The request may be in any language and may be messy; do your best."""
 
 
@@ -177,7 +178,7 @@ def _rules_parse(text: str) -> dict:
                  "day": "tomorrow" if re.search(r"\b(tomorrow|mañana)\b", t) else "today",
                  "avoid_busy_roads": bool(re.search(
                      r"avoid|safest|safe|quiet|no traffic|busy|evitar|segur", t)),
-                 "prefer_parks": bool(re.search(r"park|greenway|waterfront|river|parque", t)),
+                 "prefer_parks": False,
                  "end_at_track": bool(re.search(r"\btrack\b|pista", t))}
     if m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(mi\b|mile|miles|milla)", t):
         out["distance_km"] = round(float(m.group(1)) * KM_PER_MILE, 2)
@@ -196,8 +197,11 @@ def _rules_parse(text: str) -> dict:
     elif re.search(r"morning|sunrise", t):
         out["time_24h"] = "07:00"
     if m := re.search(r"\b(?:from|starting at|start at|near|desde|cerca de)\s+(.+?)"
-                      r"(?=\s+(?:at|tonight|this|tomorrow|today|in the|around|avoid|and|,)\b|[,.!?]|$)", t):
+                      r"(?=\s+(?:at|tonight|this|tomorrow|today|in the|around|avoid|and|along|through|via|by|past|with|for|,)\b|[,.!?]|$)", t):
         out["start_place"] = m.group(1).strip()
+    # "from Washington Square Park" names a start, not a wish to run through parks.
+    rest = t.replace(out["start_place"], " ") if out["start_place"] else t
+    out["prefer_parks"] = bool(re.search(r"park|greenway|waterfront|river|parque", rest))
     return out
 
 
@@ -291,7 +295,8 @@ def _rules_explain(facts: dict) -> str:
         parts[0] += f", skipping {', '.join(facts['avoided_streets'][:2])}"
     parts[0] += "."
     if facts.get("crash_hotspots_avoided"):
-        parts.append(f"It avoids {facts['crash_hotspots_avoided']} crash hotspots the direct loop "
+        n = facts['crash_hotspots_avoided']
+        parts.append(f"It avoids {n} crash hotspot{'' if n == 1 else 's'} the direct loop "
                      "passes.")
     elif facts["plain_route_people_hurt_near_this_hour"] > facts["route_people_hurt_near_this_hour"]:
         parts.append(f"In the {facts.get('history_period', 'past year')}, "

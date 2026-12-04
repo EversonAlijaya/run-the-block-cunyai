@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 from rtb import ai
 from rtb.data import CityData, load, load_area
@@ -71,7 +72,14 @@ def _context(lat: float, lon: float, target_m: float) -> dict:
     radius = area_radius_m(target_m)
     key = (round(lat / 0.005), round(lon / 0.005), round(radius / 500))
     if key not in _areas:
-        _areas[key] = _build(load_area(lat, lon, radius))
+        city = load_area(lat, lon, radius)
+        if not city.segments.empty and city.crashes.empty:
+            # Streets but zero crashes in a few km of NYC means the database hid them, usually
+            # row-level security without a policy for this login. Don't plan on fake zeros.
+            raise ValueError("The database returned streets but no crashes for this area, so "
+                             "the planner can't score risk. Check that its login is allowed to "
+                             "read the crashes table (row-level security policy).")
+        _areas[key] = _build(city)
         while len(_areas) > AREA_CACHE_SIZE:
             _areas.popitem(last=False)
     _areas.move_to_end(key)
@@ -154,7 +162,7 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
 def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
          km: float | None = None, miles: float | None = None, when: datetime | None = None,
          mode: str | None = None, avoid_busy: bool | None = None, prefer_parks: bool | None = None,
-         city: CityData | None = None, use_llm: bool = True) -> dict:
+         city: CityData | None = None, use_llm: bool = True, _keep: bool = False) -> dict:
     """Plan a lower-risk loop.
 
     text:  what the runner typed, e.g. "5k loop from Washington Square Park tonight".
@@ -195,11 +203,17 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
     risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
     safe, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
     plain, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=0.0)
+    for label, r in (("loop", safe), ("comparison loop", plain)):
+        off = r.length_m / target_m - 1
+        if abs(off) > 0.10:
+            warnings.append(f"The {label} is {r.length_m / 1000:.1f} km, {abs(off):.0%} "
+                            f"{'shorter' if off < 0 else 'longer'} than asked: the streets here "
+                            "don't allow a closer fit.")
     facts = route_summary(safe, plain, ctx, start_name=req.start_name, when=req.when,
                           mode=mode, hour=hour)
     explanation, explained_by = ai.explain_route(facts, req.text, use_llm=use_llm)
 
-    return {
+    result = {
         "request": {"text": req.text, "start_name": req.start_name, "start": [req.lat, req.lon],
                     "km": round(req.miles * 1.609344, 2), "miles": round(req.miles, 2),
                     "when": req.when.isoformat(), "mode": mode, "dark": req.dark,
@@ -212,4 +226,129 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
         "explained_by": explained_by,
         "warnings": warnings,
         "data_source": ctx["city"].source,
+    }
+    if _keep:  # plan_for_app needs the routes themselves, not just their JSON
+        result["_internal"] = (safe, plain, ctx, int(round(hour)) % 24, risk)
+    return result
+
+
+# ---------- The app's /plan contract (frontend/README.md, "The /plan API") ----------
+# The app page POSTs {text, start: {address}, distance_km, mode, preferences} and expects
+# route / shortest / comparison in the shape below. Layer values follow guide Step 12: each
+# layer scaled from 0 (fewest reported problems) to 1 (most), per meter of street, ranked
+# against the streets loaded around the start.
+
+APP_MODES = {"day": "day", "night": "dark", "dark": "dark", "heat": "heat"}
+MODE_HOURS = {"day": 12, "dark": 21, "heat": 15}  # used when the clock disagrees with the mode
+
+
+def _length_weighted_rank(values: pd.Series, lengths: pd.Series) -> pd.Series:
+    """0..1: share of street length (in the loaded area) with a lower value. Ties share a rank."""
+    order = values.sort_values(kind="mergesort")
+    w = lengths.reindex(order.index).fillna(0).to_numpy(dtype=float)
+    total = w.sum() or 1.0
+    cum = np.cumsum(w) - w / 2
+    ranks = pd.Series(cum / total, index=order.index)
+    return ranks.groupby(order).transform("mean").reindex(values.index)
+
+
+def _app_route(route: Route, ctx: dict, ranks: dict, hour: int) -> dict:
+    model: RiskModel = ctx["model"]
+    lengths = model.segments["length_m"].reindex(route.segment_ids).fillna(0).to_numpy(dtype=float)
+    total_len = lengths.sum() or 1.0
+
+    def mean_rank(name: str) -> float:
+        return float(np.dot(ranks[name].reindex(route.segment_ids).fillna(0).to_numpy(), lengths) / total_len)
+
+    # Count each street's reported points once, even if the loop uses it twice or runs on its
+    # sidewalk (sidewalks share their street's crashes and complaints).
+    streets = {model.parent_street.get(sid, sid) for sid in route.segment_ids}
+    crashes = int(model.injury_crashes.reindex(list(streets)).fillna(0).sum())
+    lights = int(model.light_complaints.reindex(list(streets)).fillna(0).sum())
+    km = route.length_m / 1000
+    return {
+        "coordinates": [[round(lat, 6), round(lon, 6)] for lat, lon in route.coords],
+        "length_m": round(route.length_m),
+        "minutes": round(km * RUN_MIN_PER_KM),
+        "risk": {
+            "score": round(100 * mean_rank("total")),
+            "layers": {
+                "crash": {"value": round(mean_rank("crash"), 2), "count": crashes},
+                "lighting": {"value": round(mean_rank("lighting"), 2), "count": lights},
+                "heat": None,
+            },
+        },
+        "crashes_passed": crashes,
+        "streetlight_complaints_passed": lights,
+        "main_streets": [s for s in route.streets if s not in ("path", "unnamed street")][:6],
+    }
+
+
+def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = None) -> dict:
+    """POST /plan for the app page. Text, when given, wins over the form fields (README)."""
+    text = (body.get("text") or "").strip() or None
+    prefs = body.get("preferences") or {}
+    address = ((body.get("start") or {}).get("address") or "").strip()
+    mode = APP_MODES.get(str(body.get("mode") or "day").lower())
+    if mode is None:
+        raise ValueError('mode must be "day", "night" or "heat".')
+    now = (now or datetime.now(NYC_TZ)).astimezone(NYC_TZ)
+
+    # Which fields the text sets itself; the form fills in the rest.
+    said = ai._rules_parse(text) if text else {}
+    notes: list[str] = []
+    kwargs: dict = {}
+    if not said.get("start_place"):
+        name, lat, lon = ai._start_point(address or None, notes, use_geocoder=bool(address))
+        kwargs["start"] = (lat, lon)
+    if not said.get("distance_km"):
+        try:
+            kwargs["km"] = float(body.get("distance_km") or 5)
+        except (TypeError, ValueError):
+            raise ValueError("distance_km must be a number, like 5.")
+    if not said.get("time_24h"):
+        when = now
+        if (mode == "dark") != is_dark(now):  # e.g. "After dark" pressed at noon
+            when = now.replace(hour=MODE_HOURS[mode], minute=0, second=0, microsecond=0)
+        kwargs["when"], kwargs["mode"] = when, mode
+    if not said.get("prefer_parks"):
+        kwargs["prefer_parks"] = bool(prefs.get("prefer_parks"))
+    if not said.get("avoid_busy_roads"):
+        kwargs["avoid_busy"] = bool(prefs.get("avoid_busy_roads"))
+
+    result = plan(text, use_llm=use_llm, _keep=True, **kwargs)
+    if "start" in kwargs:
+        result["request"]["start_name"] = name
+    route, plain, ctx, hour, risk = result.pop("_internal")
+
+    model: RiskModel = ctx["model"]
+    lengths = model.segments["length_m"]
+    ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
+             "lighting": _length_weighted_rank(model.light_index, lengths),
+             "total": _length_weighted_rank(risk, lengths)}
+    ours, short = _app_route(route, ctx, ranks, hour), _app_route(plain, ctx, ranks, hour)
+    req = result["request"]
+    end_at_track = bool(prefs.get("end_at_track")) or bool(said.get("end_at_track"))
+    warnings = notes + result["warnings"]
+    if end_at_track and not any("track" in w.lower() for w in warnings):
+        warnings.append("Ending at a running track isn't supported yet, so this is a loop.")
+    return {
+        "request": {
+            "text": text,
+            "start": {"address": req["start_name"], "lat": req["start"][0], "lng": req["start"][1]},
+            "distance_km": req["km"],
+            "mode": "night" if req["mode"] == "dark" else req["mode"],
+            "time": req["when"],
+            "preferences": {"avoid_busy_roads": req["avoid_busy"],
+                            "prefer_parks": req["prefer_parks"], "end_at_track": end_at_track},
+        },
+        "route": ours,
+        "shortest": short,
+        "comparison": {
+            "crashes_avoided": max(0, short["crashes_passed"] - ours["crashes_passed"]),
+            "extra_m": ours["length_m"] - short["length_m"],
+            "score_difference": short["risk"]["score"] - ours["risk"]["score"],
+        },
+        "explanation": result["explanation"],
+        "warnings": warnings,
     }

@@ -320,3 +320,70 @@ def test_guide_named_functions(city, monkeypatch):
     assert by == "rules" and "reported crashes" in text
     both = safest_path((40.7125, -74.0155), (40.7195, -73.9990), "dark")
     assert both["safest"]["mean_risk"] <= both["shortest"]["mean_risk"]
+
+
+def test_post_plan_matches_the_app_contract(monkeypatch):
+    """frontend/README.md "The /plan API": the app page POSTs JSON and reads this shape."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RTB_SYNTHETIC", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    from rtb.api import app
+
+    request = {"text": None, "start": {"address": "199 Chambers St (BMCC)"}, "distance_km": 2,
+               "mode": "night",
+               "preferences": {"avoid_busy_roads": True, "prefer_parks": False, "end_at_track": True}}
+    with TestClient(app) as client:
+        r = client.post("/plan?ai=false", json=request)
+        assert r.status_code == 200, r.text
+        plan = r.json()
+        assert set(plan) == {"request", "route", "shortest", "comparison", "explanation", "warnings"}
+        req = plan["request"]
+        assert req["mode"] == "night" and req["start"]["lat"] and req["start"]["lng"]
+        assert req["distance_km"] == 2 and req["preferences"]["avoid_busy_roads"] is True
+        for key in ("route", "shortest"):
+            route = plan[key]
+            assert len(route["coordinates"]) >= 2 and all(len(p) == 2 for p in route["coordinates"])
+            lat, lng = route["coordinates"][0]
+            assert 40.4 < lat < 41.0 and -74.3 < lng < -73.6          # [lat, lng], not [lng, lat]
+            assert 0 <= route["risk"]["score"] <= 100
+            layers = route["risk"]["layers"]
+            assert layers["heat"] is None
+            for name in ("crash", "lighting"):
+                assert 0 <= layers[name]["value"] <= 1 and layers[name]["count"] >= 0
+            assert route["crashes_passed"] == layers["crash"]["count"]
+            assert route["minutes"] > 0 and route["length_m"] > 0
+        cmp = plan["comparison"]
+        assert cmp["score_difference"] == plan["shortest"]["risk"]["score"] - plan["route"]["risk"]["score"]
+        assert cmp["extra_m"] == plan["route"]["length_m"] - plan["shortest"]["length_m"]
+        assert "safe" not in plan["explanation"].lower().replace("safer", "")
+        assert any("track" in w.lower() for w in plan["warnings"])
+        # Safer loop should not score worse than the plain shortest loop on the same weights.
+        assert plan["route"]["risk"]["score"] <= plan["shortest"]["risk"]["score"] + 5
+
+        bad = client.post("/plan", json={**request, "mode": "sunset"})
+        assert bad.status_code == 422 and "mode" in bad.json()["error"]
+        far = client.post("/plan", json={**request, "distance_km": 50})
+        assert far.status_code == 422 and "error" in far.json()
+
+
+def test_park_in_a_place_name_is_not_a_park_preference():
+    from rtb.ai import _rules_parse
+    assert _rules_parse("5k loop from Washington Square Park tonight")["prefer_parks"] is False
+    r = _rules_parse("3 miles from Prospect Park along the river")
+    assert r["start_place"] == "prospect park" and r["prefer_parks"] is True
+    assert _rules_parse("5k through parks from BMCC")["prefer_parks"] is True
+
+
+def test_hidden_crashes_give_a_clear_error(monkeypatch):
+    """RLS without a policy for our login returns 0 rows, not an error: refuse to plan on that."""
+    from rtb import planner
+    from rtb.data import CityData, synthetic_city
+
+    city = synthetic_city()
+    hidden = CityData(city.segments, city.crashes.iloc[0:0], city.lights.iloc[0:0], "test")
+    monkeypatch.setattr(planner, "load_area", lambda *a, **k: hidden)
+    monkeypatch.setattr(planner, "_state", {})
+    planner._areas.clear()
+    with pytest.raises(ValueError, match="row-level security"):
+        planner._context(40.7160, -74.0120, 2000)

@@ -23,6 +23,7 @@
     busy: false,
     plan: null,        // the last answer
     start: null,       // [lat, lon] to send instead of the address, or null
+    startFromMap: false, // true when `start` is a map click (not the last route's start)
     startLabel: null,  // what the address box showed when `start` was set
   };
 
@@ -80,6 +81,7 @@
   map.on("click", (event) => {
     const { lat, lng } = event.latlng;
     state.start = [Number(lat.toFixed(6)), Number(lng.toFixed(6))];
+    state.startFromMap = true;
     state.startLabel = `Picked on the map (${lat.toFixed(4)}, ${lng.toFixed(4)})`;
     $("#start").value = state.startLabel;
     startMarker.setLatLng(event.latlng);
@@ -128,11 +130,15 @@
     if (!text && !start.address && start.lat === undefined) {
       throw new Error("Type a start address, click the map, or ask in plain English.");
     }
-    const names = /\b(from|starting at|start at|near)\b/i;
+    const namesPlace = /\b(from|starting at|start at|near)\b/i.test(text);
     if (text) {
+      // lat/lon win over the text in the API, so a place named in the text ("from Prospect
+      // Park") only beats the last route's start, never a start just clicked on the map.
+      const useLatLon = start.lat !== undefined && (state.startFromMap || !namesPlace);
       return {
-        text: start.address && !names.test(text) ? `${text} from ${start.address}` : text,
-        lat: start.lat, lon: start.lon,
+        text: start.address && !namesPlace ? `${text} from ${start.address}` : text,
+        lat: useLatLon ? start.lat : undefined,
+        lon: useLatLon ? start.lon : undefined,
         avoid_busy: checkbox("avoid_busy").checked || null,     // ticked = yes; unticked = let the text say
         prefer_parks: checkbox("prefer_parks").checked || null,
       };
@@ -160,6 +166,7 @@
     checkbox("avoid_busy").checked = Boolean(request.avoid_busy);
     checkbox("prefer_parks").checked = Boolean(request.prefer_parks);
     state.start = request.start;
+    state.startFromMap = false;
     if (request.start_name && request.start_name !== PICKED) $("#start").value = request.start_name;
     state.startLabel = $("#start").value.trim();
   }

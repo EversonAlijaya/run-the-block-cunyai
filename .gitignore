@@ -1,3 +1,6 @@
+# Run the Block: local route previews and model output from scripts/plan_route.py
+route_map.html
+
 # Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[codz]
@@ -222,5 +225,3 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Run the Block: local route previews
-route_map.html

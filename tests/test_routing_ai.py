@@ -1,0 +1,322 @@
+"""Run with:  python -m pytest -q
+Uses the fake grid from rtb.data.synthetic_city, so it needs no database and no internet."""
+
+from datetime import datetime
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from rtb import ai
+from rtb.data import synthetic_city
+from rtb.planner import plan, prepare
+from rtb.risk import RiskModel, holdout_report
+from rtb.router import StreetGraph, plan_loop
+from rtb.sun import NYC_TZ, is_dark
+
+
+@pytest.fixture(scope="module")
+def city():
+    return synthetic_city()
+
+
+@pytest.fixture(scope="module")
+def model(city):
+    return RiskModel().fit(city)
+
+
+def mean_risk_of(model, city, name, hour, dark):
+    seg = city.segments.set_index("segment_id")
+    return model.risk(hour, dark)[seg["name"] == name].mean()
+
+
+# ---------- sun ----------
+@pytest.mark.parametrize("hhmm, dark", [("12:00", False), ("07:00", False), ("17:30", True),
+                                        ("21:00", True), ("05:00", True)])
+def test_dark_in_december(hhmm, dark):
+    h, m = map(int, hhmm.split(":"))
+    assert is_dark(datetime(2026, 12, 4, h, m, tzinfo=NYC_TZ)) is dark
+
+
+def test_light_on_july_evening():
+    assert not is_dark(datetime(2026, 7, 15, 20, 0, tzinfo=NYC_TZ))
+
+
+# ---------- risk model ----------
+def test_dangerous_streets_rank_high(model, city):
+    assert mean_risk_of(model, city, "Danger Ave", 21, False) > 3
+    assert mean_risk_of(model, city, "Avenue 2", 21, False) < 2
+
+
+def test_risk_changes_with_hour(model, city):
+    assert mean_risk_of(model, city, "Morning St", 8, False) > 2 * mean_risk_of(model, city, "Morning St", 2, False)
+    assert mean_risk_of(model, city, "Danger Ave", 21, False) > mean_risk_of(model, city, "Danger Ave", 8, False)
+
+
+def test_streetlights_only_count_after_dark(model, city):
+    day = mean_risk_of(model, city, "Dark St", 21, dark=False)
+    night = mean_risk_of(model, city, "Dark St", 21, dark=True)
+    assert night - day > 2
+
+
+def test_shrinkage_tames_tiny_blocks(city):
+    """One crash on a very short block must not make it the riskiest block."""
+    import pandas as pd
+
+    c = synthetic_city()
+    short = c.segments.iloc[[0]].copy()
+    short["segment_id"], short["u"], short["v"], short["length_m"] = "1-2-0", 1, 2, 5.0
+    c.segments = pd.concat([c.segments, short], ignore_index=True)
+    one = c.crashes.iloc[[0]].copy()
+    one["segment_id"], one["collision_id"] = "1-2-0", "extra"
+    c.crashes = pd.concat([c.crashes, one], ignore_index=True)
+    m = RiskModel().fit(c)
+    assert m.allday_index["1-2-0"] < m.allday_index.max()
+
+
+def test_park_paths_are_carfree_by_day(model, city):
+    assert mean_risk_of(model, city, "Park Path", 12, False) < 0.5
+
+
+def test_holdout_report_runs(city):
+    report = holdout_report(city, "2026-09-01")
+    captured = report["share_of_future_people_hurt_captured"]
+    assert captured["risk model (shrunk rate per 100 m)"] > captured["random blocks (expected)"]
+
+
+# ---------- router ----------
+def test_loop_is_a_loop_of_the_right_length(model, city):
+    g = StreetGraph(city)
+    route, _ = plan_loop(g, 40.7160, -74.0120, 1600, model.risk(12, False))
+    assert abs(route.length_m / 1600 - 1) < 0.15
+    assert route.coords[0] == pytest.approx(route.coords[-1], abs=1e-6)
+
+
+def test_safe_loop_is_lower_risk_than_plain(model, city):
+    g = StreetGraph(city)
+    risk = model.risk(21, True)
+    safe, _ = plan_loop(g, 40.7160, -74.0120, 2000, risk, safety=1.0)
+    plain, _ = plan_loop(g, 40.7160, -74.0120, 2000, risk, safety=0.0)
+    assert safe.mean_risk < plain.mean_risk
+
+
+# ---------- AI layer (rules only, no key needed) ----------
+NOW = datetime(2026, 12, 4, 13, 0, tzinfo=NYC_TZ)
+
+
+@pytest.mark.parametrize("text, km, hhmm, avoid", [
+    ("4 mile loop from BMCC tonight, avoid busy roads", 6.44, "21:00", True),
+    ("5k at 7am", 5.0, "07:00", False),
+    ("2.5 miles at 6:30 pm", 4.02, "18:30", False),
+    ("corre 3 millas esta noche", 4.83, "21:00", False),
+    ("quick run", 5.0, "13:00", False),   # guide default: 5 km, now
+])
+def test_rules_parser(text, km, hhmm, avoid, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    req = ai.parse_request(text, now=NOW, use_geocoder=False)
+    assert req.km == pytest.approx(km, abs=0.02)
+    assert req.when.strftime("%H:%M") == hhmm
+    assert req.avoid_busy is avoid
+
+
+def test_distance_is_clamped(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    req = ai.parse_request("26 mile marathon loop", now=NOW, use_geocoder=False)
+    assert req.miles == ai.MAX_MILES and req.notes
+
+
+def test_bad_llm_answer_falls_back(monkeypatch):
+    monkeypatch.setattr(ai, "_llm_json", lambda *a: ({"distance_km": "lots", "time_24h": "late"}, "gemini"))
+    req = ai.parse_request("3 miles at 8pm", now=NOW, use_geocoder=False)
+    assert req.miles == pytest.approx(3.0, abs=0.01)
+    assert req.when.hour == 20
+
+
+# ---------- whole pipeline ----------
+def test_plan_end_to_end(city, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    prepare(city)
+    result = plan("1.5 mile loop from BMCC tonight")
+    assert result["request"]["dark"] is True
+    assert result["route"]["geojson"]["features"]
+    assert result["route"]["mean_risk"] <= result["plain_route"]["mean_risk"]
+    assert "safe" not in result["explanation"].lower().replace("safety", "")
+
+
+def test_failover_to_next_provider(monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "y")
+    monkeypatch.setenv("OPENROUTER_MODEL", "some/model")
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+
+    def fake_call(p, system, user):
+        if p == "gemini":
+            raise RuntimeError("429 quota exceeded")
+        return '{"distance_km": 4, "time_24h": "06:15", "day": "today", "avoid_busy_roads": true}'
+
+    monkeypatch.setattr(ai, "_call", fake_call)
+    req = ai.parse_request("anything", now=NOW, use_geocoder=False)
+    assert req.parsed_by == "openrouter" and req.km == pytest.approx(4) and req.when.strftime("%H:%M") == "06:15"
+
+
+def test_openrouter_needs_a_model(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "y")
+    monkeypatch.delenv("OPENROUTER_MODEL", raising=False)
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_PROVIDER", raising=False)
+    assert ai.providers() == []
+
+
+def test_claude_reply_is_parsed(monkeypatch):
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"content": [{"type": "text", "text": 'Here you go: {"distance_km": 3, '
+                                 '"time_24h": "21:00", "day": "today", "avoid_busy_roads": false}'}]}
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    monkeypatch.setenv("LLM_PROVIDER", "anthropic")
+    monkeypatch.setattr(ai.requests, "post", lambda *a, **k: FakeResponse())
+    req = ai.parse_request("3 km tonight", now=NOW, use_geocoder=False)
+    assert req.parsed_by == "anthropic" and req.km == pytest.approx(3) and req.when.hour == 21
+
+
+# ---------- loading the team's tables ----------
+def test_segment_id_split():
+    from rtb.data import split_segment_id
+    out = split_segment_id(pd.DataFrame({"segment_id": ["42-4242-0", "7-9-1"]}))
+    assert out[["u", "v", "key"]].values.tolist() == [[42, 4242, 0], [7, 9, 1]]
+
+
+def test_borough_setting(monkeypatch):
+    from rtb.data import boroughs_setting
+    monkeypatch.setenv("RTB_BOROUGHS", "manhattan, Bronx")
+    assert boroughs_setting() == ["Manhattan", "The Bronx"]
+    monkeypatch.setenv("RTB_BOROUGHS", "all")
+    assert boroughs_setting() is None
+    monkeypatch.setenv("RTB_BOROUGHS", "Jersey City")
+    with pytest.raises(RuntimeError):
+        boroughs_setting()
+
+
+def test_midnight_means_unknown_time():
+    from rtb.risk import _hours
+    h = _hours(pd.Series(["00:00:00", "21:30:00", None]))
+    assert np.isnan(h[0]) and h[1] == 21.5 and np.isnan(h[2])
+
+
+# ---------- web API ----------
+def test_api_plans_a_route(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RTB_SYNTHETIC", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    from rtb.api import app
+
+    with TestClient(app) as client:
+        assert client.get("/health").json()["ok"] is True
+        r = client.get("/plan", params={"text": "2 km from BMCC", "time": "21:00", "prefer_parks": "true"})
+        assert r.status_code == 200
+        body = r.json()
+        assert body["request"]["dark"] is True and body["route"]["coords"]
+        assert client.get("/plan", params={"lat": 40.718}).status_code == 400
+        assert client.get("/plan", params={"km": 50}).status_code == 422
+        assert client.get("/plan", params={"mode": "night"}).status_code == 422
+        assert client.get("/plan", params={"lat": 40.60, "lon": -73.95}).status_code == 422
+
+
+# ---------- guide Steps 16-22 ----------
+def test_geocoding_finds_and_rejects(monkeypatch):
+    class R:
+        def __init__(self, coords, label):
+            self.coords, self.label = coords, label
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": [{"geometry": {"coordinates": self.coords},
+                                  "properties": {"label": self.label}}]}
+
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    monkeypatch.setattr(ai.requests, "get", lambda *a, **k: R([-73.9973, 40.7308], "Washington Square Park, Manhattan"))
+    req = ai.parse_request("5k loop from washington square park tonight", now=NOW)
+    assert req.start_name.startswith("Washington Square") and req.lat == pytest.approx(40.7308)
+    monkeypatch.setattr(ai.requests, "get", lambda *a, **k: R([-71.06, 42.36], "Boston"))
+    with pytest.raises(ValueError, match="outside New York City"):
+        ai.parse_request("run from boston common", now=NOW)
+
+
+def test_geocoder_offline_falls_back(monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    def boom(*a, **k):
+        raise ConnectionError("no internet")
+    monkeypatch.setattr(ai.requests, "get", boom)
+    req = ai.parse_request("10k from prospect park", now=NOW)
+    assert req.start_name.startswith("BMCC") and req.notes and req.km == pytest.approx(10)
+
+
+def test_park_bonus_by_mode(model, city):
+    seg = city.segments.set_index("segment_id")
+    park = seg["name"] == "Park Path"
+    day = model.risk(12, mode="day")[park].mean()
+    day_parks = model.risk(12, mode="day", prefer_parks=True)[park].mean()
+    dark = model.risk(21, mode="dark")[park].mean()
+    assert day_parks <= day < dark  # park paths by day are nearly free (floor), riskier after dark
+
+
+def test_route_facts(city, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    prepare(city)
+    r = plan("2 km loop from BMCC at noon, prefer parks")
+    f = r["facts"]
+    assert f["minutes_at_6_min_per_km"] == round(f["route_km"] * 6) or abs(
+        f["minutes_at_6_min_per_km"] - f["route_km"] * 6) <= 1
+    for key in ("crash_hotspots_avoided", "park_and_greenway_km", "running_tracks_passed"):
+        assert key in f
+    assert r["request"]["prefer_parks"] is True
+    assert "fewer reported crashes" in r["explanation"]
+
+
+def test_safest_path_beats_shortest(model, city):
+    from rtb.router import safest_path
+    g = StreetGraph(city)
+    risk = model.risk(21, mode="dark")
+    a, b = (40.7125, -74.0155), (40.7195, -73.9990)
+    safe, short = safest_path(g, a, b, risk, 1.0), safest_path(g, a, b, risk, 0.0)
+    assert safe.mean_risk <= short.mean_risk and short.length_m <= safe.length_m
+
+
+def test_quarterly_model_runs(city):
+    from rtb.ml import build_panel, predict_next_quarter, report_markdown, train_and_evaluate
+    panel = build_panel(city, lookback=4)
+    rep = train_and_evaluate(panel)
+    assert set(rep["results"]) >= {"logistic regression", "gradient boosting"}
+    assert "Fairness check" in report_markdown(rep)
+    scores = predict_next_quarter(panel, rep)
+    assert len(scores) and scores.between(0, 1).all()
+    from rtb.risk import RiskModel
+    assert RiskModel(segment_prior=scores).fit(city).allday_index.notna().all()
+
+
+def test_guide_named_functions(city, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    prepare(city)
+    from ai.explain import explain_route
+    from ai.parse import parse_request
+    from routing.graph import safest_path
+    from routing.loops import make_loop, route_summary
+    req = parse_request("3 km from BMCC tonight", use_geocoder=False)
+    loop = make_loop(req.lat, req.lon, req.km * 1000, "dark", when=req.when)
+    assert loop["coords"] and "crash_hotspots_passed" in loop and loop["total_risk"] > 0
+    facts = route_summary(loop, "dark", start_name=req.start_name)
+    text, by = explain_route(facts, use_llm=False)
+    assert by == "rules" and "reported crashes" in text
+    both = safest_path((40.7125, -74.0155), (40.7195, -73.9990), "dark")
+    assert both["safest"]["mean_risk"] <= both["shortest"]["mean_risk"]

@@ -5,10 +5,14 @@ Run from the project folder:
     python scripts/load_bmcc_area.py             # download, match and load into Supabase
     python scripts/load_bmcc_area.py --dry-run   # download and match only, nothing is written
 
-Tables built (each one is dropped and rebuilt on every run, so running it twice is safe):
-    street_segments         one row per block of walkable street, from OpenStreetMap (OSMnx)
+Tables (running it twice is safe):
+    street_segments         one row per block of walkable street, from OpenStreetMap (OSMnx).
+                            This table already exists in Supabase with the team's schema; we
+                            add or update rows in it (keyed on borough, u, v, key) and never
+                            drop it, so segment ids stay the same between runs.
     crashes_near_bmcc       crashes in the last 12 months, with the segment they happened on
     streetlight_complaints  311 "Street Light Condition" complaints, with their segment
+                            (these two are dropped and rebuilt on every run)
 
 The Manhattan-wide `crashes` table from load_crashes.py is not touched.
 """
@@ -39,6 +43,10 @@ DAYS_BACK = 365   # how far back to look for crashes and complaints
 MAX_MATCH_DISTANCE_M = 100
 
 CRASHES_URL = "https://data.cityofnewyork.us/resource/h9gi-nx95.json"
+BOROUGHS_URL = "https://data.cityofnewyork.us/resource/gthc-hcne.geojson"  # NYC borough outlines
+# Bridges and piers sit over water, just outside every borough outline; give them the nearest
+# borough. Anything farther than this from all five boroughs (e.g. New Jersey) is dropped.
+MAX_BOROUGH_DISTANCE_M = 500
 SERVICE_311_URL = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"
 PAGE_SIZE = 50_000
 
@@ -101,8 +109,9 @@ def download_street_graph():
     raise SystemExit(f"Could not download OpenStreetMap data: {last_error}")
 
 
-def segment_id(u, v, key) -> str:
-    """A stable id for an undirected edge: the same whichever end is listed first."""
+def segment_key(u, v, key) -> str:
+    """A text key for an undirected edge, used inside this script to look segments up:
+    the same whichever end is listed first. (In the database a segment is its `id`.)"""
     a, b = sorted((u, v))
     return f"{a}-{b}-{key}"
 
@@ -116,28 +125,58 @@ def _as_text(value):
 
 def segments_table(graph) -> gpd.GeoDataFrame:
     edges = ox.graph_to_gdfs(graph, nodes=False).reset_index()
-    edges["segment_id"] = [segment_id(u, v, k) for u, v, k in
-                           zip(edges["u"], edges["v"], edges["key"])]
+    ends = [sorted(pair) for pair in zip(edges["u"], edges["v"])]  # same order every run
     highway_types = edges["highway"].map(lambda h: set(h) if isinstance(h, list) else {h})
     segments = gpd.GeoDataFrame({
-        "segment_id": edges["segment_id"],
-        "osm_way_ids": edges["osmid"].map(_as_text),
+        "segment_key": [segment_key(u, v, k) for u, v, k in
+                        zip(edges["u"], edges["v"], edges["key"])],
+        "u": [a for a, _ in ends],
+        "v": [b for _, b in ends],
+        "key": edges["key"].astype(int),
+        "osmid": edges["osmid"].map(_as_text),
         "name": edges["name"].map(_as_text) if "name" in edges else None,
         "highway": edges["highway"].map(_as_text),
         "length_m": edges["length"].round(1),
+        # Not stored (the team's table has no column for it): footpaths, sidewalks and stairs
+        # are False, and crashes / complaints are only matched to segments where it is True.
         "is_street": highway_types.map(lambda types: not types <= NOT_A_STREET),
-    }, geometry=edges.geometry, crs=edges.crs).to_crs(4326)
-    return segments
+    }, geometry=edges.geometry, crs=edges.crs)
+    return add_borough(segments).to_crs(4326)
+
+
+def add_borough(segments: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Label each segment with the borough it is in (or nearest to, for bridges and piers)."""
+    boroughs = gpd.read_file(_get_text(BOROUGHS_URL))[["boroname", "geometry"]]
+    boroughs = boroughs.set_crs(4326, allow_override=True).to_crs(segments.crs)
+    middles = gpd.GeoDataFrame(geometry=segments.geometry.interpolate(0.5, normalized=True),
+                               crs=segments.crs)
+    nearest = gpd.sjoin_nearest(middles, boroughs, how="left",
+                                max_distance=MAX_BOROUGH_DISTANCE_M)
+    nearest = nearest[~nearest.index.duplicated()]  # a tie between two boroughs: keep one
+    segments = segments.copy()
+    segments["borough"] = nearest["boroname"]
+    outside = segments["borough"].isna()
+    if outside.any():
+        print(f"  dropped {outside.sum()} segments outside New York City")
+    return segments[~outside]
 
 
 # ---------- 2. NYC Open Data downloads ----------
 def _get_json(url: str, params: dict, tries: int = 5):
+    return _get(url, params, tries).json()
+
+
+def _get_text(url: str, tries: int = 5) -> str:
+    return _get(url, None, tries).text
+
+
+def _get(url: str, params, tries: int = 5) -> requests.Response:
     """GET with retries: NYC Open Data sometimes answers 503 when it is busy."""
     for attempt in range(tries):
         try:
             response = requests.get(url, params=params, timeout=120)
             response.raise_for_status()
-            return response.json()
+            return response
         except requests.RequestException as error:
             if attempt == tries - 1:
                 raise
@@ -197,10 +236,10 @@ def download_streetlights() -> pd.DataFrame:
 
 # ---------- 3. Match each point to a street segment ----------
 def match_to_segments(points: pd.DataFrame, graph, segments: gpd.GeoDataFrame) -> pd.DataFrame:
-    """Add segment_id and segment_distance_m (metres from the point to that segment)."""
-    street_ids = set(segments.loc[segments["is_street"], "segment_id"])
+    """Add segment_key and segment_distance_m (metres from the point to that segment)."""
+    street_keys = set(segments.loc[segments["is_street"], "segment_key"])
     streets_only = graph.edge_subgraph(
-        [(u, v, k) for u, v, k in graph.edges(keys=True) if segment_id(u, v, k) in street_ids])
+        [(u, v, k) for u, v, k in graph.edges(keys=True) if segment_key(u, v, k) in street_keys])
 
     # The graph is in metres (projected), so project the points the same way.
     xy = gpd.GeoSeries(gpd.points_from_xy(points["longitude"], points["latitude"]),
@@ -208,7 +247,7 @@ def match_to_segments(points: pd.DataFrame, graph, segments: gpd.GeoDataFrame) -
     nearest, distances = ox.distance.nearest_edges(streets_only, xy.x, xy.y, return_dist=True)
 
     points = points.copy()
-    points["segment_id"] = [segment_id(u, v, k) for u, v, k in nearest]
+    points["segment_key"] = [segment_key(u, v, k) for u, v, k in nearest]
     points["segment_distance_m"] = pd.Series(distances, index=points.index).round(1)
     return points
 
@@ -223,48 +262,45 @@ def drop_unmatched(name: str, points: pd.DataFrame) -> pd.DataFrame:
 
 def report_match(name: str, points: pd.DataFrame, segments: gpd.GeoDataFrame) -> None:
     d = points["segment_distance_m"]
-    print(f"\n{name}: {len(points):,} matched to {points['segment_id'].nunique():,} segments; "
+    print(f"\n{name}: {len(points):,} matched to {points['segment_key'].nunique():,} segments; "
           f"distance to segment median {d.median():.1f} m, 95th pct {d.quantile(.95):.1f} m, "
           f"max {d.max():.1f} m")
-    top = (points.groupby("segment_id").size().rename("count").sort_values(ascending=False)
-           .head(5).to_frame().join(segments.set_index("segment_id")["name"]))
+    top = (points.groupby("segment_key").size().rename("count").sort_values(ascending=False)
+           .head(5).to_frame().join(segments.set_index("segment_key")["name"]))
     print(top.to_string())
 
 
 # ---------- 4. Load into Supabase ----------
 def load(segments: gpd.GeoDataFrame, crashes: pd.DataFrame, lights: pd.DataFrame,
          engine) -> None:
-    seg_rows = pd.DataFrame(segments.drop(columns="geometry"))
+    seg_cols = ["borough", "u", "v", "key", "osmid", "name", "highway", "length_m"]
+    seg_rows = pd.DataFrame(segments[seg_cols])
     seg_rows["wkt"] = segments.geometry.to_wkt()
 
-    with engine.begin() as conn:  # one transaction: all of it saves, or none does
-        # Point tables first: they point at street_segments.
-        for table in ["crashes_near_bmcc", "streetlight_complaints", "street_segments"]:
-            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+    # Each point gets its segment's (borough, u, v, key), which the database turns into an id.
+    seg_lookup = segments.set_index("segment_key")[["borough", "u", "v", "key"]].add_prefix("seg_")
+    crashes = crashes.join(seg_lookup, on="segment_key").drop(columns="segment_key")
+    lights = lights.join(seg_lookup, on="segment_key").drop(columns="segment_key")
 
-        # --- street_segments ---
+    with engine.begin() as conn:  # one transaction: all of it saves, or none does
+        # --- street_segments: the team's existing table. Add new segments, update known ones.
+        # Never drop it: it holds a teammate's citywide segments too.
         seg_rows.to_sql("segments_staging", conn, if_exists="replace", index=False,
                         method="multi", chunksize=1000)
         conn.execute(text("""
-            CREATE TABLE street_segments (
-                segment_id   TEXT PRIMARY KEY,   -- "<smaller OSM node>-<larger OSM node>-<key>"
-                osm_way_ids  TEXT,
-                name         TEXT,
-                highway      TEXT,               -- OSM street type, e.g. residential, footway
-                length_m     DOUBLE PRECISION,
-                is_street    BOOLEAN NOT NULL,   -- false for footpaths, sidewalks, stairs
-                geometry     geometry(LineString, 4326) NOT NULL
-            )
-        """))
-        conn.execute(text("""
-            INSERT INTO street_segments
-            SELECT segment_id, osm_way_ids, name, highway, length_m, is_street,
+            INSERT INTO street_segments (borough, u, v, key, osmid, name, highway, length_m, geom)
+            SELECT borough, u, v, key, osmid, name, highway, length_m,
                    ST_SetSRID(ST_GeomFromText(wkt), 4326)
             FROM segments_staging
+            ON CONFLICT (borough, u, v, key) DO UPDATE SET
+                osmid = EXCLUDED.osmid, name = EXCLUDED.name, highway = EXCLUDED.highway,
+                length_m = EXCLUDED.length_m, geom = EXCLUDED.geom
         """))
         conn.execute(text("DROP TABLE segments_staging"))
-        conn.execute(text(
-            "CREATE INDEX street_segments_geometry_idx ON street_segments USING GIST (geometry)"))
+
+        # The point tables are ours, so they are rebuilt from scratch.
+        for table in ["crashes_near_bmcc", "streetlight_complaints"]:
+            conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
 
         # --- crashes_near_bmcc ---
         crashes.to_sql("crashes_staging", conn, if_exists="replace", index=False,
@@ -283,21 +319,22 @@ def load(segments: gpd.GeoDataFrame, crashes: pd.DataFrame, lights: pd.DataFrame
                 number_of_pedestrians_killed  INTEGER,
                 number_of_cyclist_injured     INTEGER,
                 number_of_cyclist_killed      INTEGER,
-                segment_id                    TEXT NOT NULL REFERENCES street_segments,
+                segment_id                    BIGINT NOT NULL REFERENCES street_segments (id),
                 segment_distance_m            DOUBLE PRECISION,
                 location                      geometry(Point, 4326) NOT NULL
             )
         """))
-        conn.execute(text("""
+        conn.execute(text(f"""
             INSERT INTO crashes_near_bmcc
-            SELECT collision_id, crash_date, crash_time, latitude, longitude,
-                   on_street_name, cross_street_name, off_street_name,
-                   number_of_pedestrians_injured, number_of_pedestrians_killed,
-                   number_of_cyclist_injured, number_of_cyclist_killed,
-                   segment_id, segment_distance_m,
-                   ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)
-            FROM crashes_staging
+            SELECT st.collision_id, st.crash_date, st.crash_time, st.latitude, st.longitude,
+                   st.on_street_name, st.cross_street_name, st.off_street_name,
+                   st.number_of_pedestrians_injured, st.number_of_pedestrians_killed,
+                   st.number_of_cyclist_injured, st.number_of_cyclist_killed,
+                   s.id, st.segment_distance_m,
+                   ST_SetSRID(ST_MakePoint(st.longitude, st.latitude), 4326)
+            FROM crashes_staging st {JOIN_SEGMENT}
         """))
+        _check_all_copied(conn, "crashes_staging", "crashes_near_bmcc")
         conn.execute(text("DROP TABLE crashes_staging"))
 
         # --- streetlight_complaints ---
@@ -317,20 +354,21 @@ def load(segments: gpd.GeoDataFrame, crashes: pd.DataFrame, lights: pd.DataFrame
                 resolution_description TEXT,
                 latitude               DOUBLE PRECISION,
                 longitude              DOUBLE PRECISION,
-                segment_id             TEXT NOT NULL REFERENCES street_segments,
+                segment_id             BIGINT NOT NULL REFERENCES street_segments (id),
                 segment_distance_m     DOUBLE PRECISION,
                 location               geometry(Point, 4326) NOT NULL
             )
         """))
-        conn.execute(text("""
+        conn.execute(text(f"""
             INSERT INTO streetlight_complaints
-            SELECT unique_key, created_date, closed_date, status, descriptor,
-                   incident_address, street_name, cross_street_1, cross_street_2,
-                   resolution_description, latitude, longitude,
-                   segment_id, segment_distance_m,
-                   ST_SetSRID(ST_MakePoint(longitude, latitude), 4326)
-            FROM lights_staging
+            SELECT st.unique_key, st.created_date, st.closed_date, st.status, st.descriptor,
+                   st.incident_address, st.street_name, st.cross_street_1, st.cross_street_2,
+                   st.resolution_description, st.latitude, st.longitude,
+                   s.id, st.segment_distance_m,
+                   ST_SetSRID(ST_MakePoint(st.longitude, st.latitude), 4326)
+            FROM lights_staging st {JOIN_SEGMENT}
         """))
+        _check_all_copied(conn, "lights_staging", "streetlight_complaints")
         conn.execute(text("DROP TABLE lights_staging"))
 
         # Indexes for "what happened on this segment" and "what is near me" queries.
@@ -342,9 +380,23 @@ def load(segments: gpd.GeoDataFrame, crashes: pd.DataFrame, lights: pd.DataFrame
 
         counts = {t: conn.execute(text(f"SELECT COUNT(*) FROM {t}")).scalar()
                   for t in ["street_segments", "crashes_near_bmcc", "streetlight_complaints"]}
-    print("\nLoaded into Supabase:")
+    print(f"\nLoaded into Supabase ({len(seg_rows):,} segments added or updated):")
     for table, count in counts.items():
         print(f"  {table}: {count:,} rows")
+
+
+# Find each staged point's segment id from the (borough, u, v, key) it was matched to.
+JOIN_SEGMENT = """JOIN street_segments s
+    ON s.borough = st.seg_borough AND s.u = st.seg_u AND s.v = st.seg_v AND s.key = st.seg_key"""
+
+
+def _check_all_copied(conn, staging: str, table: str) -> None:
+    """A row whose segment was not found would be silently skipped by the JOIN; stop instead."""
+    staged = conn.execute(text(f"SELECT COUNT(*) FROM {staging}")).scalar()
+    copied = conn.execute(text(f"SELECT COUNT(*) FROM {table}")).scalar()
+    if staged != copied:
+        raise RuntimeError(f"{table}: only {copied} of {staged} rows found their segment; "
+                           "nothing was saved")
 
 
 if __name__ == "__main__":

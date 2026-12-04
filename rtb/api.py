@@ -1,12 +1,12 @@
 """A small web API so any frontend (the Leaflet page, Streamlit, a phone) can ask for a route.
 
 Run from the project folder:
-    uvicorn rtb.api:app --port 8000                 # real data from Supabase (.env)
-    RTB_SYNTHETIC=1 uvicorn rtb.api:app --port 8000 # fake grid, no database needed
+    uvicorn rtb.api:app --port 8001                 # real data from Supabase (.env)
+    RTB_SYNTHETIC=1 uvicorn rtb.api:app --port 8001 # fake grid, no database needed
 
 Then:
-    GET http://localhost:8000/plan?text=5k loop from Washington Square Park tonight
-    GET http://localhost:8000/plan?lat=40.718&lon=-74.0119&km=5&time=21:00&mode=dark&prefer_parks=true
+    GET http://localhost:8001/plan?text=5k loop from Washington Square Park tonight
+    GET http://localhost:8001/plan?lat=40.718&lon=-74.0119&km=5&time=21:00&mode=dark&prefer_parks=true
 Values in the query override what the text says. The answer is the same JSON as rtb.plan()
 (see docs/routing-and-ai.md). The route is in route.coords ([lat, lon] pairs, ready for
 L.polyline) and route.geojson (one feature per block with a risk value, for L.geoJSON).

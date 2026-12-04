@@ -42,7 +42,7 @@ its streets (a few seconds); later ones reuse them.
 
 ## For the app page (`frontend/`, Leaflet)
 
-Run `uvicorn rtb.api:app --port 8000` and set `planUrl: "http://localhost:8000/plan"` in
+Run `uvicorn rtb.api:app --port 8001` (port 8001, because the map page itself runs on 8000) and set `planUrl: "http://localhost:8001/plan"` in
 `frontend/config.js`. The page POSTs the JSON described in `frontend/README.md` ("The /plan
 API") and gets that exact shape back: `request`, `route`, `shortest`, `comparison`,
 `explanation`, `warnings`. Problems come back as `{"error": "..."}`.
@@ -84,6 +84,13 @@ First real result (Manhattan, risk formula before the Step 20 model): the 10% of
 ranked riskiest held 73% of the pedestrians and cyclists hurt in the next 3 months (Sep-Dec 2026),
 vs. 62% ranking by raw crash counts and about 10% at random.
 
+Step 20 model on the real Manhattan data (`reports/risk_model_report.md`): tested on the 2 newest
+quarters it never saw (Jun-Dec 2026). With the same number of flags, gradient boosting caught 58%
+of the blocks that went on to have a pedestrian or cyclist injury crash, against 52% for the rule
+"had an injury crash in the last year" (average precision 0.246 vs 0.158). Only 3% of
+block-quarters had one, so accuracy alone would mislead. A modest gain: history only goes so far,
+and foot-traffic counts would help most.
+
 ## Commands
 
 ```bash
@@ -95,7 +102,7 @@ python scripts/train_risk_model.py                     # Step 20 report + scores
 python scripts/compare_modes.py                        # Step 19 weight versions
 python scripts/validate_risk.py                        # holdout test of the risk formula
 python -m pytest -q                                    # tests, no database needed
-uvicorn rtb.api:app --port 8000                        # web API
+uvicorn rtb.api:app --port 8001                        # web API
 ```
 
 ## Known limits (say them out loud: Ethics & Equity)

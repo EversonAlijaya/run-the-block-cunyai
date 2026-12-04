@@ -1,0 +1,81 @@
+html, body {
+  height: 100%;
+  margin: 0;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+#map {
+  position: absolute;
+  inset: 0;
+}
+
+/* Grayscale basemap: OSM's orange and yellow roads would blend into the heat colours. */
+.basemap {
+  filter: grayscale(100%) brightness(1.05) contrast(0.9);
+}
+
+#panel {
+  position: absolute;
+  z-index: 1000; /* above the map tiles */
+  bottom: 24px;
+  left: 12px;
+  max-width: 300px;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.95);
+  border-radius: 8px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  font-size: 14px;
+  line-height: 1.4;
+}
+
+#panel h1 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.subtitle {
+  margin: 0 0 8px;
+  color: #555;
+}
+
+#status {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+#status li {
+  margin: 4px 0;
+}
+
+.swatch {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: -1px;
+}
+
+/* Match the "hot" end of each heat layer's colour gradient in app.js. */
+.swatch.crashes { background: #d7191c; }
+.swatch.lights { background: #2c7fb8; }
+
+#message {
+  margin: 8px 0 0;
+  padding: 8px;
+  background: #fff4e5;
+  border-left: 3px solid #f0a020;
+  white-space: pre-line;
+}
+
+#message.error {
+  background: #fdecea;
+  border-left-color: #d7191c;
+}
+
+.hint {
+  margin: 8px 0 0;
+  color: #666;
+  font-size: 12px;
+}

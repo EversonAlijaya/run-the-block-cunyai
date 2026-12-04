@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Run the Block: NYC crashes and streetlight complaints</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+        crossorigin="anonymous">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="map"></div>
+
+  <aside id="panel">
+    <h1>Run the Block</h1>
+    <p class="subtitle">NYC, last 12 months</p>
+    <ul id="status">
+      <li id="status-crashes"><span class="swatch crashes"></span>Crashes: <span class="value">waiting…</span></li>
+      <li id="status-lights"><span class="swatch lights"></span>Streetlight complaints: <span class="value">waiting…</span></li>
+    </ul>
+    <p id="message" hidden></p>
+    <p class="hint">Use the layer button (top right) to switch layers on and off.</p>
+  </aside>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+          crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"
+          integrity="sha384-mFKkGiGvT5vo1fEyGCD3hshDdKmW3wzXW/x+fWriYJArD0R3gawT6lMvLboM22c0"
+          crossorigin="anonymous"></script>
+  <!-- config.js holds the Supabase URL and anon key. It is git-ignored: copy config.example.js. -->
+  <script src="config.js" onerror="window.RTB_CONFIG_MISSING = true"></script>
+  <script src="app.js"></script>
+</body>
+</html>

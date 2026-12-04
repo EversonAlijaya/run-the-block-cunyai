@@ -5,3 +5,4 @@ psycopg2-binary
 geopandas
 python-dotenv
 osmnx
+astral

@@ -4,53 +4,79 @@ Safer running routes for CUNY students using NYC open data and AI
 ## Setup
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project folder with your Supabase connection string
-(Supabase → Project Settings → Database → Connection string → URI):
+Create a `.env` file in the project folder with your Supabase connection string. In Supabase,
+click **Connect** and copy the **Session pooler** URI (the "Direct connection" one only works
+on IPv6 networks and fails on most home and campus Wi-Fi). Put your database password in
+place of `[YOUR-PASSWORD]`, without the brackets:
 
 ```
-DATABASE_URL=postgresql://postgres:<password>@<host>:5432/postgres
+DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-<n>-<region>.pooler.supabase.com:5432/postgres
 ```
 
 PostGIS must be enabled (Database → Extensions → `postgis`). Check with `python test_db.py`.
 
-## Data loaders
+## Data
 
-Every loader drops and rebuilds its tables, so running one twice is safe.
+All data covers the five boroughs of NYC. Crashes and 311 complaints cover the last 2 years.
 
-| Script | Tables | What it loads |
+| Script | Table | What it loads |
 | --- | --- | --- |
+| `scripts/load_street_segments.py` | `street_segments` | Runnable street network from OpenStreetMap, one row per block, loaded one borough at a time |
+| `scripts/load_crashes.py` | `crashes` | NYPD motor vehicle crashes, each matched to a street segment |
+| `scripts/load_streetlights.py` | `streetlight_complaints` | 311 "Street Light Condition" complaints, each matched to a street segment |
 | `scripts/load_running_tracks.py` | `running_tracks` | NYC Parks running tracks |
-| `scripts/load_crashes.py` | `crashes` | Manhattan crashes, last 12 months |
-| `scripts/load_bmcc_area.py` | `street_segments`, `crashes_near_bmcc`, `streetlight_complaints` | Street network, crashes and 311 streetlight complaints within 1.5 km of BMCC, last 12 months, each crash/complaint matched to a street segment |
 
-### `load_bmcc_area.py`
+Load them in this order (the order only matters the first time):
 
 ```bash
-python scripts/load_bmcc_area.py --dry-run   # download + match, print a summary, write nothing
-python scripts/load_bmcc_area.py             # same, then load into Supabase
+python scripts/load_crashes.py
+python scripts/load_streetlights.py
+python scripts/load_street_segments.py Manhattan   # then Brooklyn, Queens, "The Bronx", "Staten Island"
+python scripts/load_running_tracks.py
 ```
 
-- **Street segments** come from OpenStreetMap through OSMnx: one row per block (undirected
-  edge). It uses OSMnx's walking filter, but keeps streets tagged `sidewalk=separate`, which is
-  most of Manhattan. Otherwise Chambers St, Church St and others would be missing.
-  `is_street` is false for footpaths, mapped sidewalks and stairs.
-- **Matching:** each crash and complaint is snapped to the nearest street segment
-  (`ox.distance.nearest_edges`, in metres). Footpaths and sidewalks are skipped, so a crash
-  lands on the roadway and not on the sidewalk beside it. `segment_distance_m` records how
-  far the point was from that street. Points more than 100 m from any street are dropped as
-  bad locations (311 puts every "HUDSON RIVER" complaint at one spot in the river).
-- The OSM download is cached in `.cache/osmnx`. If the public Overpass servers are busy, the
-  script retries across mirrors.
+`load_crashes.py`, `load_streetlights.py` and `load_running_tracks.py` drop and rebuild their
+table. `load_street_segments.py` replaces only the borough you name, prints the database size
+after each borough, and stops before going over 400 MB (Supabase's free plan allows 500 MB).
 
-Example: the segments with the most crashes and streetlight complaints:
+### How the street network and matching work
+
+- **Street segments** come from OpenStreetMap through OSMnx. They use OSMnx's walking filter,
+  but keep streets tagged `sidewalk=separate` (most of Manhattan); otherwise Chambers St,
+  7th Ave and others would be missing and only their unnamed sidewalks would remain.
+  Sidewalks and crosswalks stay in too: many park paths and greenways (East River Esplanade,
+  Brooklyn Bridge Promenade) only connect to the streets through them.
+- **`segment_id`** is `"<smaller OSM node>-<larger OSM node>-<key>"`, so it stays the same when
+  the data is reloaded. `is_street` is false for footpaths, sidewalks and stairs.
+- **Matching:** each crash and complaint gets the `segment_id` of the nearest *street* (never
+  a footpath or sidewalk, so a crash lands on the roadway and not the sidewalk beside it), and
+  `segment_distance_m` records how far away it was. Points more than 100 m from every street
+  keep `segment_id` empty: bad locations (311 puts every "HUDSON RIVER" complaint at one spot
+  in the river), or a borough whose streets aren't loaded yet. Loading a borough's streets
+  matches the crashes and complaints in it.
+- The OpenStreetMap download is cached in `.cache/osmnx`. If the public Overpass servers are
+  busy, the loader retries across mirrors.
+
+## Analysis
+
+| File | What it shows |
+| --- | --- |
+| `sql/01_most_dangerous_walkable_streets.sql` | Streets with the most pedestrian and cyclist crashes per mile |
+| `sql/02_crashes_by_hour.sql` | Crashes by hour of day (crashes logged at exactly 00:00 are left out: that means "time unknown") |
+| `sql/03_pedestrian_cyclist_injury_crashes.sql` | Every crash that injured or killed a pedestrian or cyclist |
+| `scripts/crashes_day_vs_night.py` | Daylight vs after-dark crashes, using each day's real sunset |
+
+Example: the street segments with the most crashes and streetlight complaints:
 
 ```sql
-WITH crash_counts AS (SELECT segment_id, COUNT(*) AS crashes FROM crashes_near_bmcc GROUP BY 1),
+WITH crash_counts AS (SELECT segment_id, COUNT(*) AS crashes FROM crashes GROUP BY 1),
      light_counts AS (SELECT segment_id, COUNT(*) AS light_complaints FROM streetlight_complaints GROUP BY 1)
-SELECT s.segment_id, s.name, s.length_m,
+SELECT s.segment_id, s.borough, s.name, s.length_m,
        COALESCE(c.crashes, 0) AS crashes,
        COALESCE(l.light_complaints, 0) AS light_complaints
 FROM street_segments s

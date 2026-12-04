@@ -8,11 +8,16 @@ const LAYERS = [
     key: "crashes",
     table: "crashes",        // loaded by scripts/load_crashes.py (all of NYC, 2 years)
     orderBy: "collision_id", // the primary key: a stable order, so pages never overlap
-    dateColumn: "crash_date",
-    label: "Crashes",
+    // Only crashes that injured or killed a pedestrian or cyclist: the ones that matter for
+    // runners, and about 26k rows instead of ~165k, so the map loads much faster.
+    filters: {
+      or: "(number_of_pedestrians_injured.gt.0,number_of_pedestrians_killed.gt.0," +
+          "number_of_cyclist_injured.gt.0,number_of_cyclist_killed.gt.0)",
+    },
+    label: "Crashes that hurt a pedestrian or cyclist",
     statusId: "status-crashes",
     visible: true,
-    heatMaxAtCityZoom: 8, // see "Heat colouring" below
+    heatMaxAtCityZoom: 4, // see "Heat colouring" below
     // From faint yellow to deep red as crashes pile up.
     gradient: { 0.2: "#ffffb2", 0.4: "#fecc5c", 0.6: "#fd8d3c", 0.8: "#f03b20", 1.0: "#d7191c" },
   },
@@ -20,18 +25,15 @@ const LAYERS = [
     key: "lights",
     table: "streetlight_complaints", // loaded by scripts/load_streetlights.py (all of NYC, 2 years)
     orderBy: "unique_key",
-    dateColumn: "created_date",
+    filters: {},
     label: "Streetlight complaints",
     statusId: "status-lights",
     visible: false,
-    heatMaxAtCityZoom: 4, // about half as many points as crashes, so half the scale
+    heatMaxAtCityZoom: 8, // ~2.7x as many points as the crash layer, so a higher scale
     // From pale green to deep blue.
     gradient: { 0.2: "#ffffcc", 0.4: "#a1dab4", 0.6: "#41b6c4", 0.8: "#2c7fb8", 1.0: "#253494" },
   },
 ];
-
-// The tables hold 2 years; the map shows the last 12 months (filtered by Supabase).
-const SINCE = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 const PAGE_SIZE = 1000;     // Supabase's default maximum rows per request
 const PARALLEL_REQUESTS = 6;
@@ -103,8 +105,7 @@ function readConfig() {
 async function fetchPage(config, layer, offset, countRows) {
   const params = new URLSearchParams({
     select: "latitude,longitude",
-    [layer.dateColumn]: `gte.${SINCE}`, // PostgREST filter: on or after SINCE
-    latitude: "not.is.null",            // a few rows in these tables have no location
+    ...layer.filters, // PostgREST filters, e.g. or=(a.gt.0,b.gt.0)
     order: layer.orderBy,
     limit: String(PAGE_SIZE),
     offset: String(offset),

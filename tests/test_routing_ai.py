@@ -357,6 +357,7 @@ def test_post_plan_matches_the_app_contract(monkeypatch):
         assert cmp["score_difference"] == plan["shortest"]["risk"]["score"] - plan["route"]["risk"]["score"]
         assert cmp["extra_m"] == plan["route"]["length_m"] - plan["shortest"]["length_m"]
         assert "safe" not in plan["explanation"].lower().replace("safer", "")
+        assert "BMCC" in plan["explanation"] and "point you picked" not in plan["explanation"]
         assert any("track" in w.lower() for w in plan["warnings"])
         # Safer loop should not score worse than the plain shortest loop on the same weights.
         assert plan["route"]["risk"]["score"] <= plan["shortest"]["risk"]["score"] + 5

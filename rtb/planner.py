@@ -162,7 +162,8 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
 def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
          km: float | None = None, miles: float | None = None, when: datetime | None = None,
          mode: str | None = None, avoid_busy: bool | None = None, prefer_parks: bool | None = None,
-         city: CityData | None = None, use_llm: bool = True, _keep: bool = False) -> dict:
+         city: CityData | None = None, use_llm: bool = True, _keep: bool = False,
+         start_name: str | None = None) -> dict:
     """Plan a lower-risk loop.
 
     text:  what the runner typed, e.g. "5k loop from Washington Square Park tonight".
@@ -173,7 +174,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
         prepare(city)
     req = ai.parse_request(text or "", use_llm=use_llm and bool(text))
     if start is not None:
-        req.lat, req.lon, req.start_name = start[0], start[1], "the point you picked"
+        req.lat, req.lon, req.start_name = start[0], start[1], start_name or "the point you picked"
     if km is not None:
         req.miles = float(km) / 1.609344
     if miles is not None:
@@ -316,9 +317,9 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     if not said.get("avoid_busy_roads"):
         kwargs["avoid_busy"] = bool(prefs.get("avoid_busy_roads"))
 
-    result = plan(text, use_llm=use_llm, _keep=True, **kwargs)
     if "start" in kwargs:
-        result["request"]["start_name"] = name
+        kwargs["start_name"] = name
+    result = plan(text, use_llm=use_llm, _keep=True, **kwargs)
     route, plain, ctx, hour, risk = result.pop("_internal")
 
     model: RiskModel = ctx["model"]

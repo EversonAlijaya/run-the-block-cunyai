@@ -63,6 +63,23 @@ def mark_ours(conn, table: str, script: str) -> None:
     conn.execute(text(f"COMMENT ON TABLE {table} IS '{owner_mark(script)}'"))
 
 
+def allow_public_read(conn, table: str) -> None:
+    """Let the website read `table` with Supabase's public (anon) key, and do nothing else.
+
+    The anon key is visible to anyone who opens the site, so it may only SELECT: row level
+    security is on, the one policy allows reading, and there is no grant to insert, update
+    or delete. The loaders connect as the table owner, which is not limited by this.
+    Rebuilding a table drops these settings, so every loader calls this after CREATE TABLE.
+    """
+    conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+    conn.execute(text(f"REVOKE ALL ON {table} FROM anon, authenticated"))
+    conn.execute(text(f"GRANT SELECT ON {table} TO anon, authenticated"))
+    conn.execute(text(f'DROP POLICY IF EXISTS "Anyone can read" ON {table}'))
+    conn.execute(text(f'CREATE POLICY "Anyone can read" ON {table} '
+                      "FOR SELECT TO anon, authenticated USING (true)"))
+    conn.execute(text("NOTIFY pgrst, 'reload schema'"))  # tell Supabase's API right away
+
+
 # ---------- NYC Open Data ----------
 def get_json(url: str, params: dict, tries: int = 5):
     """GET with retries: NYC Open Data sometimes answers "Service unavailable" when busy."""

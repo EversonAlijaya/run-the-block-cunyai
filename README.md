@@ -49,6 +49,11 @@ comment: `Loaded by scripts/<loader>.py`) and refuses to drop or change a table 
 different mark. If you add a loader, use `drop_if_ours` / `mark_ours` from `scripts/common.py`
 and give it its own table names.
 
+The map in `frontend/` reads `crashes` and `streetlight_complaints` with Supabase's public
+anon key. Those two loaders call `allow_public_read` from `scripts/common.py` (row level
+security on, read-only policy, no write access), so a reload keeps the map working. Other
+tables stay private until a loader calls it.
+
 ### How the street network and matching work
 
 - **Street segments** come from OpenStreetMap through OSMnx. They use OSMnx's walking filter,

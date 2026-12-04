@@ -13,8 +13,8 @@ from datetime import date, timedelta
 import pandas as pd
 from sqlalchemy import text
 
-from common import (add_segment_columns, check_ours, drop_if_ours, get_engine,
-                    mark_ours, match_to_segments, socrata_download)
+from common import (add_segment_columns, allow_public_read, check_ours, drop_if_ours,
+                    get_engine, mark_ours, match_to_segments, socrata_download)
 
 SCRIPT = "load_streetlights.py"
 
@@ -78,6 +78,7 @@ def load(df: pd.DataFrame, engine) -> None:
             )
         """))
         mark_ours(conn, TABLE, SCRIPT)
+        allow_public_read(conn, TABLE)  # the map reads this table with the public key
         conn.execute(text(f"""
             INSERT INTO {TABLE}
             SELECT unique_key, created_date, closed_date, status, descriptor, borough,

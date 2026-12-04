@@ -6,12 +6,13 @@ Run from the project folder:
 The running_tracks table is dropped and rebuilt on every run, so running it twice is safe.
 """
 
-import os
-
 import pandas as pd
 import requests
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+
+from common import allow_team_read, drop_if_ours, get_engine, mark_ours
+
+SCRIPT = "load_running_tracks.py"
 
 DATASET_ID = "9ned-hmak"
 METADATA_URL = f"https://data.cityofnewyork.us/api/views/{DATASET_ID}.json"
@@ -75,19 +76,9 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------- 4. Load into Supabase ----------
-def get_engine():
-    load_dotenv()
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise SystemExit("DATABASE_URL is empty. Add your Supabase connection string to .env.")
-    url = url.replace("postgres://", "postgresql+psycopg2://", 1).replace(
-        "postgresql://", "postgresql+psycopg2://", 1)
-    return create_engine(url)
-
-
 def load(df: pd.DataFrame, engine) -> None:
     with engine.begin() as conn:  # begin() = one transaction: all of it saves, or none does
-        conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
+        drop_if_ours(conn, TABLE, SCRIPT)  # never replace a teammate's table by accident
         conn.execute(text(f"""
             CREATE TABLE {TABLE} (
                 id            SERIAL PRIMARY KEY,
@@ -100,6 +91,8 @@ def load(df: pd.DataFrame, engine) -> None:
                 location      geometry(Point, 4326)
             )
         """))
+        mark_ours(conn, TABLE, SCRIPT)
+        allow_team_read(conn, TABLE)  # Luigui's route planner reads this table
 
         # ST_MakePoint builds a map point from (longitude, latitude); 4326 is the
         # standard GPS coordinate system. Rows without coordinates get NULL.

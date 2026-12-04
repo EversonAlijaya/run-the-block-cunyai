@@ -16,6 +16,10 @@ PAGE_SIZE = 50_000  # NYC Open Data sends at most this many rows per request
 # river. Real off-street crashes (driveways, plazas) are within about 75 m.
 MAX_MATCH_DISTANCE_M = 100
 
+# Read-only database logins teammates use (they can SELECT, nothing else). Loaders that
+# rebuild a table give these back their read access, since dropping a table removes it.
+READ_ONLY_LOGINS = ["luigui_readonly"]
+
 
 # ---------- Database ----------
 def get_engine():
@@ -63,16 +67,30 @@ def mark_ours(conn, table: str, script: str) -> None:
     conn.execute(text(f"COMMENT ON TABLE {table} IS '{owner_mark(script)}'"))
 
 
-def allow_public_read(conn, table: str) -> None:
-    """Let the website read `table` with Supabase's public (anon) key, and do nothing else.
+def allow_team_read(conn, table: str) -> None:
+    """Make `table` private: only the loader (the owner) and the teammates' read-only logins
+    in READ_ONLY_LOGINS can use it, and those logins can only read.
 
-    The anon key is visible to anyone who opens the site, so it may only SELECT: row level
-    security is on, the one policy allows reading, and there is no grant to insert, update
-    or delete. The loaders connect as the table owner, which is not limited by this.
-    Rebuilding a table drops these settings, so every loader calls this after CREATE TABLE.
+    Supabase gives the public roles (anon, authenticated) TRUNCATE and other rights on every
+    new table, so those are taken away first, and row level security is switched on: anyone
+    without a policy then sees 0 rows. Dropping a table removes all of this, so a loader
+    calls it after CREATE TABLE. Logins that don't exist in this database are skipped.
+    The loaders connect as the table owner, which none of this limits.
     """
-    conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
     conn.execute(text(f"REVOKE ALL ON {table} FROM anon, authenticated"))
+    conn.execute(text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
+    for role in READ_ONLY_LOGINS:
+        if conn.execute(text("SELECT 1 FROM pg_roles WHERE rolname = :r"), {"r": role}).first():
+            conn.execute(text(f"GRANT SELECT ON {table} TO {role}"))
+            conn.execute(text(f'DROP POLICY IF EXISTS "Route planner can read" ON {table}'))
+            conn.execute(text(f'CREATE POLICY "Route planner can read" ON {table} '
+                              f"FOR SELECT TO {role} USING (true)"))
+
+
+def allow_public_read(conn, table: str) -> None:
+    """Like allow_team_read, and also let the website read `table` with Supabase's public
+    (anon) key. That key is visible to anyone who opens the site, so it may only SELECT."""
+    allow_team_read(conn, table)
     conn.execute(text(f"GRANT SELECT ON {table} TO anon, authenticated"))
     conn.execute(text(f'DROP POLICY IF EXISTS "Anyone can read" ON {table}'))
     conn.execute(text(f'CREATE POLICY "Anyone can read" ON {table} '

@@ -49,10 +49,16 @@ comment: `Loaded by scripts/<loader>.py`) and refuses to drop or change a table 
 different mark. If you add a loader, use `drop_if_ours` / `mark_ours` from `scripts/common.py`
 and give it its own table names.
 
-The map in `frontend/` reads `crashes` and `streetlight_complaints` with Supabase's public
-anon key. Those two loaders call `allow_public_read` from `scripts/common.py` (row level
-security on, read-only policy, no write access), so a reload keeps the map working. Other
-tables stay private until a loader calls it.
+Who can read what (each loader sets this up again whenever it rebuilds its table):
+
+| Table | Website (public anon key) | Read-only team logins (`READ_ONLY_LOGINS`, e.g. Luigui's route planner) |
+| --- | --- | --- |
+| `crashes`, `streetlight_complaints` | read only (`allow_public_read`) | read only |
+| `street_segments`, `running_tracks` | no access (`allow_team_read`) | read only |
+
+Row level security is on for every table, and nobody but the loaders can change data. A new
+loader should call one of those two functions from `scripts/common.py` after CREATE TABLE:
+Supabase otherwise gives the public roles some rights (such as TRUNCATE) on every new table.
 
 ### How the street network and matching work
 

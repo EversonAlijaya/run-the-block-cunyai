@@ -16,8 +16,8 @@ import osmnx as ox
 import pandas as pd
 from sqlalchemy import text
 
-from common import (check_ours, database_size_mb, get_engine, mark_ours,
-                    match_to_segments, table_exists)
+from common import (allow_team_read, check_ours, database_size_mb, get_engine,
+                    mark_ours, match_to_segments, table_exists)
 
 SCRIPT = "load_street_segments.py"
 
@@ -135,6 +135,7 @@ def create_table(conn) -> None:
         )
     """))
     mark_ours(conn, TABLE, SCRIPT)
+    allow_team_read(conn, TABLE)  # private, except Luigui's read-only route planner login
     conn.execute(text(
         f"CREATE INDEX IF NOT EXISTS {TABLE}_geometry_idx ON {TABLE} USING GIST (geometry)"))
     # A second spatial index over streets only, for matching crashes and complaints.

@@ -13,3 +13,4 @@ fastapi
 opentelemetry-api<1.46  # fastapi 0.165 breaks with 1.46 (get_logger signature change)
 uvicorn
 httpx
+scikit-learn  # rtb/ml.py: the quarterly crash prediction model

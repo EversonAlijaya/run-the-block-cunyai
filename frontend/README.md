@@ -1,6 +1,6 @@
 # NYC heatmap
 
-A one-page Leaflet map that shows `nyc_crashes` and `nyc_streetlight_complaints` from Supabase
+A one-page Leaflet map that shows `crashes` and `streetlight_complaints` (last 12 months) from Supabase
 as two heat layers (crashes on by default; switch layers with the control at the top right).
 No build step and no npm: plain HTML, CSS and JavaScript, with Leaflet and the
 `leaflet.heat` plugin loaded from unpkg.

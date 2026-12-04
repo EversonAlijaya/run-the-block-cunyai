@@ -6,8 +6,9 @@
 const LAYERS = [
   {
     key: "crashes",
-    table: "nyc_crashes",
+    table: "crashes",        // loaded by scripts/load_crashes.py (all of NYC, 2 years)
     orderBy: "collision_id", // the primary key: a stable order, so pages never overlap
+    dateColumn: "crash_date",
     label: "Crashes",
     statusId: "status-crashes",
     visible: true,
@@ -17,8 +18,9 @@ const LAYERS = [
   },
   {
     key: "lights",
-    table: "nyc_streetlight_complaints",
+    table: "streetlight_complaints", // loaded by scripts/load_streetlights.py (all of NYC, 2 years)
     orderBy: "unique_key",
+    dateColumn: "created_date",
     label: "Streetlight complaints",
     statusId: "status-lights",
     visible: false,
@@ -27,6 +29,9 @@ const LAYERS = [
     gradient: { 0.2: "#ffffcc", 0.4: "#a1dab4", 0.6: "#41b6c4", 0.8: "#2c7fb8", 1.0: "#253494" },
   },
 ];
+
+// The tables hold 2 years; the map shows the last 12 months (filtered by Supabase).
+const SINCE = new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
 
 const PAGE_SIZE = 1000;     // Supabase's default maximum rows per request
 const PARALLEL_REQUESTS = 6;
@@ -98,6 +103,8 @@ function readConfig() {
 async function fetchPage(config, layer, offset, countRows) {
   const params = new URLSearchParams({
     select: "latitude,longitude",
+    [layer.dateColumn]: `gte.${SINCE}`, // PostgREST filter: on or after SINCE
+    latitude: "not.is.null",            // a few rows in these tables have no location
     order: layer.orderBy,
     limit: String(PAGE_SIZE),
     offset: String(offset),

@@ -1,65 +1,49 @@
-"""Download the last 12 months of Manhattan crashes from NYC Open Data and load them into Supabase.
+"""Download the last 2 years of NYC crashes (all five boroughs) from NYC Open Data and load them
+into Supabase, then match each crash to the street segment it happened on.
 
 Run from the project folder:
     python scripts/load_crashes.py
 
 The crashes table is dropped and rebuilt on every run, so running it twice is safe.
+Crashes are matched to whatever street segments are loaded; after loading a new borough's
+streets, load_street_segments.py matches the crashes in that borough.
 """
 
-import os
 from datetime import date, timedelta
 
 import pandas as pd
-import requests
-from dotenv import load_dotenv
-from sqlalchemy import create_engine, text
+from sqlalchemy import text
+
+from common import (add_segment_columns, check_ours, drop_if_ours, get_engine,
+                    mark_ours, match_to_segments, socrata_download)
+
+SCRIPT = "load_crashes.py"
 
 API_URL = "https://data.cityofnewyork.us/resource/h9gi-nx95.json"
 TABLE = "crashes"
-PAGE_SIZE = 50_000  # the API sends at most this many rows per request
+YEARS = 2
 
 # Only ask the API for the columns we keep.
 COLUMNS = [
-    "collision_id", "crash_date", "crash_time", "latitude", "longitude",
+    "collision_id", "crash_date", "crash_time", "borough", "latitude", "longitude",
     "on_street_name", "cross_street_name", "off_street_name",
     "number_of_pedestrians_injured", "number_of_pedestrians_killed",
     "number_of_cyclist_injured", "number_of_cyclist_killed",
 ]
-COUNT_COLUMNS = COLUMNS[8:]
+COUNT_COLUMNS = COLUMNS[9:]
 
 
 # ---------- 1. Download only what we need ----------
 def download() -> pd.DataFrame:
-    since = (date.today() - timedelta(days=365)).isoformat()
-
-    # $where is a filter that runs on NYC's server, so only matching rows are sent to us.
+    since = (date.today() - timedelta(days=365 * YEARS)).isoformat()
+    # No borough filter: crashes with a blank borough are kept too.
     where = (
-        "borough = 'MANHATTAN' "
-        f"AND crash_date >= '{since}T00:00:00' "
+        f"crash_date >= '{since}T00:00:00' "
         "AND latitude IS NOT NULL AND longitude IS NOT NULL "
-        "AND latitude != 0 AND longitude != 0"
+        "AND latitude != 0 AND longitude != 0"   # some crashes are wrongly logged at 0, 0
     )
-    print(f"Downloading Manhattan crashes since {since}...")
-
-    pages, offset = [], 0
-    while True:
-        params = {
-            "$select": ", ".join(COLUMNS),
-            "$where": where,
-            "$order": "collision_id",  # a fixed order so pages don't overlap
-            "$limit": PAGE_SIZE,
-            "$offset": offset,
-        }
-        response = requests.get(API_URL, params=params, timeout=120)
-        response.raise_for_status()
-        rows = response.json()
-        if not rows:
-            break
-        pages.append(pd.DataFrame(rows))
-        offset += len(rows)
-        print(f"  got {offset} rows so far")
-
-    return pd.concat(pages, ignore_index=True) if pages else pd.DataFrame(columns=COLUMNS)
+    print(f"Downloading NYC crashes since {since}...")
+    return socrata_download(API_URL, COLUMNS, where, id_column="collision_id")
 
 
 # ---------- 2. Clean ----------
@@ -72,7 +56,7 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
     df["longitude"] = pd.to_numeric(df["longitude"], errors="coerce")
     for col in COUNT_COLUMNS:
         df[col] = pd.to_numeric(df[col], errors="coerce").fillna(0).astype(int)
-    for col in ["on_street_name", "cross_street_name", "off_street_name"]:
+    for col in ["borough", "on_street_name", "cross_street_name", "off_street_name"]:
         df[col] = df[col].str.strip().str.replace(r"\s+", " ", regex=True)
 
     # Drop rows with no location (a backup to the API filter) and any repeated crash.
@@ -82,29 +66,21 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 
 
 # ---------- 3. Load into Supabase ----------
-def get_engine():
-    load_dotenv()
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise SystemExit("DATABASE_URL is empty. Add your Supabase connection string to .env.")
-    url = url.replace("postgres://", "postgresql+psycopg2://", 1).replace(
-        "postgresql://", "postgresql+psycopg2://", 1)
-    return create_engine(url)
-
-
 def load(df: pd.DataFrame, engine) -> None:
     with engine.begin() as conn:  # one transaction: all of it saves, or none does
-        # Step A: upload the plain rows into a temporary staging table, 1,000 at a time.
+        check_ours(conn, TABLE, SCRIPT)  # never replace a teammate's table by accident
+        # Upload the plain rows into a staging table, 1,000 at a time.
         df.to_sql("crashes_staging", conn, if_exists="replace", index=False,
                   method="multi", chunksize=1000)
 
-        # Step B: build the real table from staging, turning lat/lon into a PostGIS point.
-        conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
+        # Build the real table from staging, turning lat/lon into a PostGIS point.
+        drop_if_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             CREATE TABLE {TABLE} (
                 collision_id                  TEXT PRIMARY KEY,
                 crash_date                    DATE NOT NULL,
-                crash_time                    TIME,
+                crash_time                    TIME,     -- 00:00 usually means "time unknown"
+                borough                       TEXT,     -- sometimes blank in the city's data
                 latitude                      DOUBLE PRECISION,
                 longitude                     DOUBLE PRECISION,
                 on_street_name                TEXT,
@@ -117,9 +93,10 @@ def load(df: pd.DataFrame, engine) -> None:
                 location                      geometry(Point, 4326) NOT NULL
             )
         """))
+        mark_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             INSERT INTO {TABLE}
-            SELECT collision_id, crash_date, crash_time, latitude, longitude,
+            SELECT collision_id, crash_date, crash_time, borough, latitude, longitude,
                    on_street_name, cross_street_name, off_street_name,
                    number_of_pedestrians_injured, number_of_pedestrians_killed,
                    number_of_cyclist_injured, number_of_cyclist_killed,
@@ -128,12 +105,17 @@ def load(df: pd.DataFrame, engine) -> None:
         """))
         conn.execute(text("DROP TABLE crashes_staging"))
 
-        # Step C: the spatial index, so "crashes near this street" queries are fast.
+        # The spatial index, so "crashes near this street" queries are fast.
         conn.execute(text(f"CREATE INDEX crashes_location_idx ON {TABLE} USING GIST (location)"))
-        conn.execute(text(f"ANALYZE {TABLE}"))  # let Postgres learn about the new data
+        add_segment_columns(conn, TABLE)
+        conn.execute(text(f"ANALYZE {TABLE}"))
 
-        count = conn.execute(text(f"SELECT COUNT(*) FROM {TABLE}")).scalar()
-    print(f"\nLoaded {count:,} crashes into {TABLE}.")
+        print("Matching crashes to street segments...")
+        match_to_segments(conn, TABLE, key="collision_id")
+
+        size = conn.execute(text(
+            "SELECT pg_size_pretty(pg_database_size(current_database()))")).scalar()
+    print(f"\nLoaded {len(df):,} crashes into {TABLE}. Database size is now {size}.")
 
 
 if __name__ == "__main__":

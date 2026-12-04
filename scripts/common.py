@@ -1,0 +1,163 @@
+"""Shared helpers for the data loaders: database connection, NYC Open Data downloads,
+and matching crash/complaint points to the street segment they happened on."""
+
+import os
+import time
+
+import pandas as pd
+import requests
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, inspect, text
+
+PAGE_SIZE = 50_000  # NYC Open Data sends at most this many rows per request
+
+# A point farther than this from any street is a bad location, not a real match. Example: 311
+# puts complaints filed against "HUDSON RIVER" (from all over Manhattan) at one spot in the
+# river. Real off-street crashes (driveways, plazas) are within about 75 m.
+MAX_MATCH_DISTANCE_M = 100
+
+
+# ---------- Database ----------
+def get_engine():
+    load_dotenv()
+    url = os.getenv("DATABASE_URL")
+    if not url:
+        raise SystemExit("DATABASE_URL is empty. Add your Supabase connection string to .env.")
+    url = url.replace("postgres://", "postgresql+psycopg2://", 1).replace(
+        "postgresql://", "postgresql+psycopg2://", 1)
+    return create_engine(url)
+
+
+def table_exists(conn, table: str) -> bool:
+    return inspect(conn).has_table(table)
+
+
+def database_size_mb(conn) -> float:
+    return conn.execute(text("SELECT pg_database_size(current_database())")).scalar() / 1e6
+
+
+# The database is shared by the whole team. Every table a loader creates gets a comment
+# naming that loader, and a loader only drops or changes a table carrying its own name.
+def owner_mark(script: str) -> str:
+    return f"Loaded by scripts/{script}"
+
+
+def table_owner(conn, table: str) -> str | None:
+    return conn.execute(text("SELECT obj_description(to_regclass(:t), 'pg_class')"),
+                        {"t": f"public.{table}"}).scalar()
+
+
+def check_ours(conn, table: str, script: str) -> None:
+    """Stop if `table` exists but another loader (or a person) made it."""
+    if table_exists(conn, table) and table_owner(conn, table) != owner_mark(script):
+        raise SystemExit(f"A table named {table} already exists and was not made by "
+                         f"scripts/{script}. Not touching it: ask who made it, or rename it.")
+
+
+def drop_if_ours(conn, table: str, script: str) -> None:
+    check_ours(conn, table, script)
+    conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+
+def mark_ours(conn, table: str, script: str) -> None:
+    conn.execute(text(f"COMMENT ON TABLE {table} IS '{owner_mark(script)}'"))
+
+
+# ---------- NYC Open Data ----------
+def get_json(url: str, params: dict, tries: int = 5):
+    """GET with retries: NYC Open Data sometimes answers "Service unavailable" when busy."""
+    for attempt in range(tries):
+        try:
+            response = requests.get(url, params=params, timeout=300)
+            response.raise_for_status()
+            return response.json()
+        except requests.RequestException as error:
+            if attempt == tries - 1:
+                raise
+            wait = 10 * 2 ** attempt
+            print(f"  API error ({error.__class__.__name__}), retrying in {wait}s...")
+            time.sleep(wait)
+
+
+def socrata_download(url: str, columns: list[str], where: str, id_column: str) -> pd.DataFrame:
+    """Download every row matching `where`, one page at a time.
+
+    $where and $select run on NYC's server, so only the rows and columns we ask for are sent.
+    Each page asks for "the rows after the last id we got" rather than "skip the first N
+    rows": on a dataset as big as 311, skipping gets slower with every page and ends in
+    timeouts. (Idea from Behruz's load_nyc_points.py.) The ids are text, so the order and
+    the ">" are alphabetical; they agree with each other, which is all paging needs.
+    """
+    pages, last_id, total = [], None, 0
+    while True:
+        page_where = where if last_id is None else f"({where}) AND {id_column} > '{last_id}'"
+        rows = get_json(url, {"$select": ", ".join(columns), "$where": page_where,
+                              "$order": id_column, "$limit": PAGE_SIZE})
+        if not rows:
+            break
+        pages.append(pd.DataFrame(rows))
+        last_id = rows[-1][id_column]
+        total += len(rows)
+        print(f"  got {total:,} rows so far")
+        if len(rows) < PAGE_SIZE:
+            break
+    return pd.concat(pages, ignore_index=True) if pages else pd.DataFrame(columns=columns)
+
+
+# ---------- Matching points to street segments ----------
+def match_to_segments(conn, table: str, key: str, new_borough: str | None = None) -> None:
+    """Fill in segment_id and segment_distance_m for rows of `table` that don't have one yet.
+
+    If `new_borough` is given, points within 100 m of that borough's streets are re-checked
+    too: a Bronx crash by the Harlem River gets matched to a Manhattan street while the Bronx
+    isn't loaded, and should move to the Bronx street once it is.
+
+    Each point goes to the nearest *street* (is_street = true), never a footpath or sidewalk,
+    so a crash lands on the roadway and not the sidewalk beside it. Points more than
+    MAX_MATCH_DISTANCE_M from every loaded street stay unmatched (bad locations, or a
+    borough whose streets aren't loaded yet; they are retried after each borough loads).
+    """
+    if not (table_exists(conn, table) and table_exists(conn, "street_segments")):
+        return
+    conn.execute(text("SET LOCAL statement_timeout = '20min'"))  # big tables take a while
+    conn.execute(text(f"""
+        UPDATE {table} AS t
+        SET segment_id = m.segment_id, segment_distance_m = m.distance_m
+        FROM (
+            SELECT p.{key}, nearest.segment_id, nearest.distance_m
+            FROM {table} AS p
+            CROSS JOIN LATERAL (
+                -- The spatial index finds the 5 closest streets fast (distance in degrees),
+                -- then we measure those 5 exactly in meters and keep the closest.
+                SELECT c.segment_id,
+                       ST_Distance(c.geometry::geography, p.location::geography) AS distance_m
+                FROM (
+                    SELECT s.segment_id, s.geometry
+                    FROM street_segments AS s
+                    WHERE s.is_street
+                    ORDER BY s.geometry <-> p.location
+                    LIMIT 5
+                ) AS c
+                ORDER BY distance_m
+                LIMIT 1
+            ) AS nearest
+            WHERE p.segment_id IS NULL
+               OR (CAST(:new_borough AS TEXT) IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM street_segments AS b
+                    WHERE b.borough = :new_borough AND b.is_street
+                      AND ST_DWithin(b.geometry, p.location, 0.0013)))  -- about 100 m
+        ) AS m
+        WHERE t.{key} = m.{key}
+          AND m.distance_m <= {MAX_MATCH_DISTANCE_M}
+    """), {"new_borough": new_borough})
+    matched, total = conn.execute(text(
+        f"SELECT COUNT(segment_id), COUNT(*) FROM {table}")).one()
+    print(f"  {table}: {matched:,} of {total:,} matched to a street segment")
+
+
+def add_segment_columns(conn, table: str) -> None:
+    """Columns every point table has, so it can be matched to street_segments."""
+    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS segment_id TEXT"))
+    conn.execute(text(
+        f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS segment_distance_m DOUBLE PRECISION"))
+    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {table}_segment_idx ON {table} (segment_id)"))

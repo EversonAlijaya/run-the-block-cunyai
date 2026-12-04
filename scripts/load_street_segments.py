@@ -16,7 +16,10 @@ import osmnx as ox
 import pandas as pd
 from sqlalchemy import text
 
-from common import database_size_mb, get_engine, match_to_segments, table_exists
+from common import (check_ours, database_size_mb, get_engine, mark_ours,
+                    match_to_segments, table_exists)
+
+SCRIPT = "load_street_segments.py"
 
 TABLE = "street_segments"
 BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "The Bronx", "Staten Island"]
@@ -118,6 +121,7 @@ def segment_rows(graph, borough: str) -> pd.DataFrame:
 
 # ---------- 3. Load into Supabase ----------
 def create_table(conn) -> None:
+    check_ours(conn, TABLE, SCRIPT)  # never add rows to a table with someone else's design
     conn.execute(text(f"""
         CREATE TABLE IF NOT EXISTS {TABLE} (
             segment_id   TEXT PRIMARY KEY,   -- "<smaller OSM node>-<larger OSM node>-<key>"
@@ -130,6 +134,7 @@ def create_table(conn) -> None:
             geometry     geometry(LineString, 4326) NOT NULL
         )
     """))
+    mark_ours(conn, TABLE, SCRIPT)
     conn.execute(text(
         f"CREATE INDEX IF NOT EXISTS {TABLE}_geometry_idx ON {TABLE} USING GIST (geometry)"))
     # A second spatial index over streets only, for matching crashes and complaints.

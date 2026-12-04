@@ -13,7 +13,10 @@ from datetime import date, timedelta
 import pandas as pd
 from sqlalchemy import text
 
-from common import add_segment_columns, get_engine, match_to_segments, socrata_download
+from common import (add_segment_columns, check_ours, drop_if_ours, get_engine,
+                    mark_ours, match_to_segments, socrata_download)
+
+SCRIPT = "load_streetlights.py"
 
 API_URL = "https://data.cityofnewyork.us/resource/erm2-nwe9.json"  # 311 Service Requests
 TABLE = "streetlight_complaints"
@@ -36,7 +39,7 @@ def download() -> pd.DataFrame:
         "AND latitude IS NOT NULL AND longitude IS NOT NULL"
     )
     print(f"Downloading 311 streetlight complaints since {since}...")
-    return socrata_download(API_URL, COLUMNS, where, order="unique_key")
+    return socrata_download(API_URL, COLUMNS, where, id_column="unique_key")
 
 
 def clean(raw: pd.DataFrame) -> pd.DataFrame:
@@ -52,9 +55,10 @@ def clean(raw: pd.DataFrame) -> pd.DataFrame:
 
 def load(df: pd.DataFrame, engine) -> None:
     with engine.begin() as conn:  # one transaction: all of it saves, or none does
+        check_ours(conn, TABLE, SCRIPT)  # never replace a teammate's table by accident
         df.to_sql("streetlights_staging", conn, if_exists="replace", index=False,
                   method="multi", chunksize=1000)
-        conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
+        drop_if_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             CREATE TABLE {TABLE} (
                 unique_key             TEXT PRIMARY KEY,
@@ -73,6 +77,7 @@ def load(df: pd.DataFrame, engine) -> None:
                 location               geometry(Point, 4326) NOT NULL
             )
         """))
+        mark_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             INSERT INTO {TABLE}
             SELECT unique_key, created_date, closed_date, status, descriptor, borough,

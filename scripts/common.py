@@ -36,6 +36,33 @@ def database_size_mb(conn) -> float:
     return conn.execute(text("SELECT pg_database_size(current_database())")).scalar() / 1e6
 
 
+# The database is shared by the whole team. Every table a loader creates gets a comment
+# naming that loader, and a loader only drops or changes a table carrying its own name.
+def owner_mark(script: str) -> str:
+    return f"Loaded by scripts/{script}"
+
+
+def table_owner(conn, table: str) -> str | None:
+    return conn.execute(text("SELECT obj_description(to_regclass(:t), 'pg_class')"),
+                        {"t": f"public.{table}"}).scalar()
+
+
+def check_ours(conn, table: str, script: str) -> None:
+    """Stop if `table` exists but another loader (or a person) made it."""
+    if table_exists(conn, table) and table_owner(conn, table) != owner_mark(script):
+        raise SystemExit(f"A table named {table} already exists and was not made by "
+                         f"scripts/{script}. Not touching it: ask who made it, or rename it.")
+
+
+def drop_if_ours(conn, table: str, script: str) -> None:
+    check_ours(conn, table, script)
+    conn.execute(text(f"DROP TABLE IF EXISTS {table}"))
+
+
+def mark_ours(conn, table: str, script: str) -> None:
+    conn.execute(text(f"COMMENT ON TABLE {table} IS '{owner_mark(script)}'"))
+
+
 # ---------- NYC Open Data ----------
 def get_json(url: str, params: dict, tries: int = 5):
     """GET with retries: NYC Open Data sometimes answers "Service unavailable" when busy."""
@@ -52,22 +79,28 @@ def get_json(url: str, params: dict, tries: int = 5):
             time.sleep(wait)
 
 
-def socrata_download(url: str, columns: list[str], where: str, order: str) -> pd.DataFrame:
+def socrata_download(url: str, columns: list[str], where: str, id_column: str) -> pd.DataFrame:
     """Download every row matching `where`, one page at a time.
 
     $where and $select run on NYC's server, so only the rows and columns we ask for are sent.
-    $order keeps a fixed order so pages never overlap.
+    Each page asks for "the rows after the last id we got" rather than "skip the first N
+    rows": on a dataset as big as 311, skipping gets slower with every page and ends in
+    timeouts. (Idea from Behruz's load_nyc_points.py.) The ids are text, so the order and
+    the ">" are alphabetical; they agree with each other, which is all paging needs.
     """
-    pages, offset = [], 0
+    pages, last_id, total = [], None, 0
     while True:
-        params = {"$select": ", ".join(columns), "$where": where, "$order": order,
-                  "$limit": PAGE_SIZE, "$offset": offset}
-        rows = get_json(url, params)
+        page_where = where if last_id is None else f"({where}) AND {id_column} > '{last_id}'"
+        rows = get_json(url, {"$select": ", ".join(columns), "$where": page_where,
+                              "$order": id_column, "$limit": PAGE_SIZE})
         if not rows:
             break
         pages.append(pd.DataFrame(rows))
-        offset += len(rows)
-        print(f"  got {offset:,} rows so far")
+        last_id = rows[-1][id_column]
+        total += len(rows)
+        print(f"  got {total:,} rows so far")
+        if len(rows) < PAGE_SIZE:
+            break
     return pd.concat(pages, ignore_index=True) if pages else pd.DataFrame(columns=columns)
 
 

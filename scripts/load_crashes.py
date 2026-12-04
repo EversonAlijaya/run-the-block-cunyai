@@ -14,7 +14,10 @@ from datetime import date, timedelta
 import pandas as pd
 from sqlalchemy import text
 
-from common import add_segment_columns, get_engine, match_to_segments, socrata_download
+from common import (add_segment_columns, check_ours, drop_if_ours, get_engine,
+                    mark_ours, match_to_segments, socrata_download)
+
+SCRIPT = "load_crashes.py"
 
 API_URL = "https://data.cityofnewyork.us/resource/h9gi-nx95.json"
 TABLE = "crashes"
@@ -40,7 +43,7 @@ def download() -> pd.DataFrame:
         "AND latitude != 0 AND longitude != 0"   # some crashes are wrongly logged at 0, 0
     )
     print(f"Downloading NYC crashes since {since}...")
-    return socrata_download(API_URL, COLUMNS, where, order="collision_id")
+    return socrata_download(API_URL, COLUMNS, where, id_column="collision_id")
 
 
 # ---------- 2. Clean ----------
@@ -65,12 +68,13 @@ def clean(df: pd.DataFrame) -> pd.DataFrame:
 # ---------- 3. Load into Supabase ----------
 def load(df: pd.DataFrame, engine) -> None:
     with engine.begin() as conn:  # one transaction: all of it saves, or none does
+        check_ours(conn, TABLE, SCRIPT)  # never replace a teammate's table by accident
         # Upload the plain rows into a staging table, 1,000 at a time.
         df.to_sql("crashes_staging", conn, if_exists="replace", index=False,
                   method="multi", chunksize=1000)
 
         # Build the real table from staging, turning lat/lon into a PostGIS point.
-        conn.execute(text(f"DROP TABLE IF EXISTS {TABLE}"))
+        drop_if_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             CREATE TABLE {TABLE} (
                 collision_id                  TEXT PRIMARY KEY,
@@ -89,6 +93,7 @@ def load(df: pd.DataFrame, engine) -> None:
                 location                      geometry(Point, 4326) NOT NULL
             )
         """))
+        mark_ours(conn, TABLE, SCRIPT)
         conn.execute(text(f"""
             INSERT INTO {TABLE}
             SELECT collision_id, crash_date, crash_time, borough, latitude, longitude,

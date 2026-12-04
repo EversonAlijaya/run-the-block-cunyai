@@ -44,6 +44,11 @@ python scripts/load_running_tracks.py
 table. `load_street_segments.py` replaces only the borough you name, prints the database size
 after each borough, and stops before going over 400 MB (Supabase's free plan allows 500 MB).
 
+The database is shared by the team, so each loader marks the tables it creates (a table
+comment: `Loaded by scripts/<loader>.py`) and refuses to drop or change a table with a
+different mark. If you add a loader, use `drop_if_ours` / `mark_ours` from `scripts/common.py`
+and give it its own table names.
+
 ### How the street network and matching work
 
 - **Street segments** come from OpenStreetMap through OSMnx. They use OSMnx's walking filter,

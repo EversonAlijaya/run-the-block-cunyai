@@ -19,6 +19,7 @@ instead of the default "*" (any site), so other sites can't spend your AI credit
 from __future__ import annotations
 
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime
 
@@ -69,7 +70,9 @@ def health() -> dict:
     from rtb.planner import _state
     city = _state.get("city")
     return {"ok": True, "data": city.source if city else "loads the area around each start",
-            "segments_preloaded": len(city.segments) if city else 0, "ai_providers": ai.providers()}
+            "segments_preloaded": len(city.segments) if city else 0, "ai_providers": ai.providers(),
+            "gemini_model": ai.gemini_model() if os.getenv("GEMINI_API_KEY") else None,
+            "ai_resting": sorted(p for p, t in ai._down_until.items() if t > time.monotonic())}
 
 
 @app.get("/plan")

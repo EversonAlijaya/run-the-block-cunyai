@@ -79,6 +79,9 @@ address.
   resized to within 10% of the distance; the lowest-risk one wins.
 - **AI:** Gemini (Claude as automatic backup) reads the request and writes the explanation from
   the facts only; NYC GeoSearch finds the start place; rules take over if every AI fails.
+  Model: gemini-3.6-flash with minimal thinking, about 1 s per call (gemini-3.8-flash took
+  17 s and ran out of quota). Each AI call gets 8 s, and a provider that fails is skipped for
+  60 s, so a plan never waits on a broken AI twice (`LLM_TIMEOUT_S`, `LLM_COOLDOWN_S`).
 
 First real result (Manhattan, risk formula before the Step 20 model): the 10% of street length
 ranked riskiest held 73% of the pedestrians and cyclists hurt in the next 3 months (Sep-Dec 2026),

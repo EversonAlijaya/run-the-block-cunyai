@@ -113,6 +113,26 @@ function readConfig() {
   return { url: config.supabaseUrl.replace(/\/+$/, ""), key: config.supabaseAnonKey };
 }
 
+// A busy database can time out on one page ("canceling statement due to statement timeout",
+// HTTP 500) or drop a connection. Try such a page again twice, a little later, before giving
+// up on the layer. Errors like "permission denied" (4xx) are not retried: they won't change.
+const RETRY_DELAYS_MS = [1000, 3000];
+
+async function fetchWithRetry(url, options) {
+  for (let attempt = 0; ; attempt++) {
+    let response = null;
+    try {
+      response = await fetch(url, options);
+    } catch (err) {
+      if (attempt >= RETRY_DELAYS_MS.length) throw err; // network error, out of retries
+    }
+    const retryable = !response || response.status >= 500 || response.status === 408 ||
+                      response.status === 429;
+    if (!retryable || attempt >= RETRY_DELAYS_MS.length) return response;
+    await new Promise((resolve) => setTimeout(resolve, RETRY_DELAYS_MS[attempt]));
+  }
+}
+
 async function fetchPage(config, layer, offset, countRows) {
   const params = new URLSearchParams({
     select: "latitude,longitude",
@@ -128,7 +148,7 @@ async function fetchPage(config, layer, offset, countRows) {
   if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
   if (countRows) headers.Prefer = "count=exact"; // ask for the total once, on the first page
 
-  const response = await fetch(`${config.url}/rest/v1/${layer.table}?${params}`, { headers });
+  const response = await fetchWithRetry(`${config.url}/rest/v1/${layer.table}?${params}`, { headers });
   if (!response.ok) {
     // Supabase errors are JSON like {"code":"42501","message":"permission denied for table x",...}:
     // show just the message, so it fits in the legend.

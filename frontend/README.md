@@ -7,22 +7,21 @@ plugin load from unpkg.
 - **Top:** Daytime / After dark / Heat advisory buttons.
 - **Left:** "Ask in plain English", start address, distance (3K / 5K / 10K / other),
   preferences, and **Find my route**.
-- **Middle:** the map. The route is a green line (or coloured by block risk), the shortest
+- **Middle:** the map. The route is a green line, the shortest
   loop of about the same length is a dashed grey line, the planner's warnings sit under the
   map, and two background heat layers come from Supabase:
   - crash hotspots (orange): crashes where a pedestrian or cyclist was injured or killed,
     from `crashes` (~26,300 of ~164,600 rows, last 2 years);
   - dark streets (blue): 311 streetlight complaints, from `streetlight_complaints`
     (~70,500 rows), shown in After dark mode.
-- **Right:** how much lower the risk is than the shortest loop, bars comparing the two loops
-  (average block risk, crash hotspots, people hurt nearby at this hour), "Why this route",
-  the comparison table, and the "Data limits" box.
+- **Right:** the route risk score (0–100), a bar per layer (crashes, dark streets, heat),
+  "Why this route", the comparison with the shortest loop, and the "Data limits" box.
 
 Colours (guide Step 27): header `#141A1F`, route `#0B7A55`, crashes `#E8590C`,
 night `#364FC7`, heat `#C92A2A`.
 
 **Routes come from Luigi's route API** (`rtb/api.py` on the `luigui/routing-ai` branch,
-documented in his `docs/routing-and-ai.md`). The page calls `GET /plan` on
+documented in his `docs/routing-and-ai.md`). The page calls `POST /plan` on
 `http://localhost:8001/plan` unless `config.js` sets another `planUrl`.
 
 ## Run it
@@ -39,7 +38,7 @@ documented in his `docs/routing-and-ai.md`). The page calls `GET /plan` on
    - **Project URL**: in the Supabase dashboard, click **Connect** at the top of the project.
    - **Key**: **Settings → API Keys**, then use the **publishable** key
      (`sb_publishable_...`) or the legacy **anon** key (starts with `eyJ`).
-   - **planUrl** (optional): the route API's `/plan` address. Empty = `http://localhost:8001/plan`.
+   - **planUrl**: the route API, `http://localhost:8001/plan` (also the default when empty).
 
    `config.js` is git-ignored. Never use the secret / `service_role` key or the database
    password here.
@@ -57,40 +56,83 @@ layers fail on their own without stopping the routes, for example with "permissi
 
 Optional URL settings, for example:
 
-- `index.html?mode=dark&km=10&go`: pick After dark and 10 km, and plan a route right away
+- `index.html?mode=night&km=10&go`: pick After dark and 10 km, and plan a route right away
 - `index.html?ask=5k%20from%20Prospect%20Park%20tonight&go`: plan from a plain-English request
 - `index.html?lat=40.718&lng=-74.012&z=15`: start zoomed in on BMCC
 - `index.html?show=lights` or `?show=crashes,lights`: which heat layers start switched on
   (overrides the mode buttons)
 
-## How the page uses the route API
+## The /plan API
 
-`plan.js` sends `GET {planUrl}?…` with only the values that are set:
+`plan.js` POSTs to `planUrl` (default `http://localhost:8001/plan`), implemented by
+`plan_for_app` in Luigi's `rtb/planner.py`. His `GET /plan` still returns a fuller debugging
+shape; the page doesn't use it.
 
-| Parameter | From |
-|---|---|
-| `text` | The "Ask in plain English" box. With no text, `loop from <start address>` so the API looks the address up |
-| `lat`, `lon` | A start picked by clicking the map, or the start of the route on screen when the address box hasn't changed |
-| `km`, `mode` (`day` / `dark` / `heat`) | The distance and mode buttons, only when the plain-English box is empty: values in the query win over the text |
-| `avoid_busy`, `prefer_parks` | The preference boxes (with text: only sent when ticked) |
+**Request:** `POST {planUrl}` with JSON:
 
-Changing the mode or distance on a route already shown asks again with the same start.
+```json
+{
+  "text": "A 5K loop from Washington Square Park tonight",
+  "start": { "address": "BMCC (199 Chambers St)" },
+  "distance_km": 5,
+  "mode": "night",
+  "preferences": { "avoid_busy_roads": false, "prefer_parks": true, "end_at_track": false }
+}
+```
 
-What the page does with the answer:
+- `text` is the "Ask in plain English" box, or `null`. What it says (start, distance, time,
+  preferences) wins; the form fills in the rest.
+- `mode` is `"day"`, `"night"` or `"heat"`. After dark pressed in daytime plans for 9 PM, and
+  Daytime pressed at night plans for noon; the time used comes back in `request.time`.
+- Changing the mode or distance on a route already shown sends the form again with `text: null`.
 
-| Key | Where it goes |
-|---|---|
-| `request` | The form updates to what was understood (mode, km, preferences, start name) |
-| `route.coords` | The green line (`#0B7A55`). `route.geojson` colours it by block risk when "Color route by block risk" is ticked (green below a typical block, amber 1–2×, orange 2× and up) |
-| `plain_route.coords` | The grey dashed line, and the "Shortest" side of the comparisons |
-| `facts` | The right panel: `risk_reduction_pct` as the big number, distance and minutes, main streets, park km, tracks passed, hotspots passed and avoided, people hurt nearby at this hour, avoided streets, `data_note` in the Data limits box |
-| `route.mean_risk` | "Average block risk" (1.0 = a typical block nearby) |
-| `explanation` | The "Why this route" box |
-| `warnings` | The strip under the map |
+**Response:** `200` with JSON:
 
-Errors (`{"detail": ...}` from the API, or no answer at all) show under the button.
-The API doesn't split risk into crash vs. streetlight parts, so the panel compares this route
-with the shortest loop on each measure instead of showing a bar per layer.
+```json
+{
+  "request": {
+    "text": null,
+    "start": { "address": "BMCC (199 Chambers St)", "lat": 40.718, "lng": -74.0119 },
+    "distance_km": 5.0,
+    "mode": "day",
+    "time": "2026-12-04T16:00:52-05:00",
+    "preferences": { "avoid_busy_roads": false, "prefer_parks": false, "end_at_track": false }
+  },
+  "route": {
+    "coordinates": [[40.71795, -74.01192], [40.71781, -74.01153]],
+    "length_m": 4592,
+    "minutes": 28,
+    "risk": {
+      "score": 15,
+      "layers": {
+        "crash":    { "value": 0.2,  "count": 2 },
+        "lighting": { "value": 0.81, "count": 19 },
+        "heat": null
+      }
+    },
+    "crashes_passed": 2,
+    "streetlight_complaints_passed": 19,
+    "main_streets": ["Chambers Street", "Tribeca Bridge", "Hudson River Park Esplanade"]
+  },
+  "shortest": { "same fields as route": "..." },
+  "comparison": { "crashes_avoided": 19, "extra_m": -403, "score_difference": 38 },
+  "explanation": "This 4.6 km loop from BMCC (199 Chambers St) ...",
+  "warnings": []
+}
+```
+
+- `request` is what was planned; the form updates to match it.
+- `coordinates` are `[lat, lng]` pairs: the green line. `shortest.coordinates` is the grey
+  dashed line.
+- `risk.score` (0–100) and each layer's `value` (0–1) rank the route's streets, per meter,
+  against the streets loaded around the start (guide Step 12): 0 = fewest reported problems.
+  `heat` is `null` until heat data is loaded. Layers the mode doesn't use are greyed out.
+- `crashes_passed` / `count`: crashes that hurt a pedestrian or cyclist (and 311 streetlight
+  complaints) on the streets the loop uses, each street counted once.
+- `explanation` fills "Why this route"; `warnings` go in the strip under the map.
+
+**Errors:** a non-200 with `{ "error": "..." }`, shown under the button (for example a start
+outside the streets the database has loaded so far).
 
 ## How the heat layers load
 
@@ -98,8 +140,9 @@ with the shortest loop on each measure instead of showing a bar per layer.
   of each row, 1,000 rows per request, six requests at a time: about 98 requests for both
   layers. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),
   so only those ~26k rows are sent.
-- The legend on the map shows loading progress and any error from Supabase. If one table
-  fails, the other one, and the routes, still work.
+- The legend on the map shows loading progress and any error from Supabase. A page that
+  times out or gets a server error is tried twice more before the layer gives up. If one
+  table fails, the other one, and the routes, still work.
 - Heat scale: a spot is fully coloured when the points around it add up to the layer's
   `heatMaxAtCityZoom` (4 for crashes, 8 for streetlights, at zoom 11; tuned by eye on the real
   2-year data). That value halves every 2 zoom levels, so single busy intersections still

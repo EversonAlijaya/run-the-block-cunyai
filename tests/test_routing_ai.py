@@ -1,6 +1,7 @@
 """Run with:  python -m pytest -q
 Uses the fake grid from rtb.data.synthetic_city, so it needs no database and no internet."""
 
+import re
 from datetime import datetime
 
 import numpy as np
@@ -456,3 +457,34 @@ def test_bad_json_does_not_rest_the_provider(monkeypatch):
     monkeypatch.setattr(ai, "_call", lambda p, s, u: "not json")
     assert ai._llm_json("parse", "x") == (None, "rules")
     assert ai.providers() == ["gemini"]
+
+
+# ---------- database connections: one small shared pool (Supabase allows 15 per user) ----------
+def test_engine_is_shared_and_small(monkeypatch):
+    from rtb import data
+    monkeypatch.setenv("DATABASE_URL", "postgresql://user:pw@localhost:5432/postgres")
+    monkeypatch.setattr(data, "_ENGINES", {})
+    first, second = data.get_engine(), data.get_engine()
+    assert first is second  # a new area must not open a new pool
+    assert first.pool.size() == 2 and first.pool._max_overflow == 1
+
+
+def test_full_database_gives_a_clear_message(monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy.exc import OperationalError
+    from rtb import api
+
+    def full(*args, **kwargs):
+        raise OperationalError("SELECT 1", {}, Exception("EMAXCONNSESSION max clients reached"))
+
+    monkeypatch.setattr(api, "plan_for_app", full)
+    response = TestClient(api.app).post("/plan", json={"start": {"address": "Times Square"}})
+    assert response.status_code == 503 and "busy" in response.json()["error"]
+
+
+def test_start_names_are_whole_words_and_tidy():
+    assert ai._start_point("a", [], use_geocoder=False) == ai.PLACES[ai.DEFAULT_PLACE]  # default, not a match
+    key = "e"
+    assert not any(re.search(rf"\b{re.escape(k)}\b", key) for k in ai.PLACES)
+    assert ai.tidy_label("350 5TH AVENUE, New York, NY, USA") == "350 5th Avenue, New York, NY"
+    assert ai.tidy_label("BMCC") == "BMCC"

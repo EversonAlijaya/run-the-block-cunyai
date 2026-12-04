@@ -1,0 +1,7 @@
+pandas
+requests
+sqlalchemy
+psycopg2-binary
+geopandas
+python-dotenv
+osmnx

@@ -28,7 +28,8 @@ BOROUGHS = ["Manhattan", "Brooklyn", "Queens", "The Bronx", "Staten Island"]
 SIZE_LIMIT_MB = 400
 
 # Tables of points (crashes, complaints) that get matched to a street segment, and their key.
-POINT_TABLES = {"crashes": "collision_id", "streetlight_complaints": "unique_key"}
+POINT_TABLES = {"crashes": "collision_id", "streetlight_complaints": "unique_key",
+                "crime_complaints": "complaint_id"}
 
 # Which OpenStreetMap ways count as runnable. This is OSMnx's built-in "walk" filter minus
 # its rule that drops streets tagged sidewalk=separate. In Manhattan almost every street has

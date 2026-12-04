@@ -22,7 +22,8 @@ PostGIS must be enabled (Database → Extensions → `postgis`). Check with `pyt
 
 ## Data
 
-All data covers the five boroughs of NYC. Crashes and 311 complaints cover the last 2 years.
+Crashes, 311 complaints and crime cover all five boroughs and the last 2 years. Street
+segments (and so routing and matching) are loaded for **Manhattan and Brooklyn** for now.
 
 | Script | Table | What it loads |
 | --- | --- | --- |
@@ -30,19 +31,22 @@ All data covers the five boroughs of NYC. Crashes and 311 complaints cover the l
 | `scripts/load_crashes.py` | `crashes` | NYPD motor vehicle crashes, each matched to a street segment |
 | `scripts/load_streetlights.py` | `streetlight_complaints` | 311 "Street Light Condition" complaints, each matched to a street segment |
 | `scripts/load_running_tracks.py` | `running_tracks` | NYC Parks running tracks |
+| `scripts/load_crime.py` | `crime_complaints` | NYPD complaints for violent crimes against a person (robbery, assault, sex crimes, murder) in outdoor public places, each matched to a street segment. No suspect or victim demographics are stored. These are *reported* complaints, so they partly reflect where policing is heavier. |
 
 Load them in this order (the order only matters the first time):
 
 ```bash
 python scripts/load_crashes.py
 python scripts/load_streetlights.py
+python scripts/load_crime.py
 python scripts/load_street_segments.py Manhattan   # then Brooklyn, Queens, "The Bronx", "Staten Island"
 python scripts/load_running_tracks.py
 ```
 
-`load_crashes.py`, `load_streetlights.py` and `load_running_tracks.py` drop and rebuild their
-table. `load_street_segments.py` replaces only the borough you name, prints the database size
-after each borough, and stops before going over 400 MB (Supabase's free plan allows 500 MB).
+`load_crashes.py`, `load_streetlights.py`, `load_crime.py` and `load_running_tracks.py`
+drop and rebuild their tables. `load_street_segments.py` replaces only the borough you name,
+prints the database size after each borough, and stops before going over 400 MB (Supabase's
+free plan allows 500 MB).
 
 The database is shared by the team, so each loader marks the tables it creates (a table
 comment: `Loaded by scripts/<loader>.py`) and refuses to drop or change a table with a
@@ -53,7 +57,7 @@ Who can read what (each loader sets this up again whenever it rebuilds its table
 
 | Table | Website (public anon key) | Read-only team logins (`READ_ONLY_LOGINS`, e.g. Luigui's route planner) |
 | --- | --- | --- |
-| `crashes`, `streetlight_complaints` | read only (`allow_public_read`) | read only |
+| `crashes`, `streetlight_complaints`, `crime_complaints` | read only (`allow_public_read`) | read only |
 | `street_segments`, `running_tracks` | no access (`allow_team_read`) | read only |
 
 Row level security is on for every table, and nobody but the loaders can change data. A new

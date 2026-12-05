@@ -160,8 +160,9 @@ shape; the page doesn't use it.
 - Changing the mode or distance on a route already shown sends the form again with `text: null`.
 - `end` (optional) is `{ "address": "..." }` from the "Select an end point" box, or `null` for a
   loop. With an end, the route runs one way from start to end and `distance_km` is not used
-  (the two places set the length). With `text`, only the words decide: "from A to B", "end at B"
-  or "finish at B" names an end; any other text plans a loop, even if `end` is filled in. An end
+  (the two places set the length). Words that name an end ("from A to B", "end at B", "finish
+  at B") win; words that ask for a loop ("5k loop") plan one; otherwise `end` decides, so plain
+  English alone plans a loop and old text in the box doesn't drop a typed end. An end
   must be 150 m to about 10 km (straight line) from the start, on streets that connect to it
   (not across the water yet); otherwise the answer is `422` with an `error` saying why.
 

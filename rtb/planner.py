@@ -538,12 +538,17 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         kwargs["start"] = (lat, lon)
     # An end address makes it a route from start to end: the two places set the length, so
     # distance_km (form or text) is not used.
-    # With text, only the words decide: no end point in them means a loop, even if the end box
-    # is filled in (the runner may have typed a new request without pressing Loop).
-    if text:
-        end_address = said.get("end_place") or ""
+    # Loop or A to B. Words that name an end ("from A to B", "end at B") win; words that ask
+    # for a loop get one; otherwise the end box decides, like every other field the text
+    # leaves out. So plain English alone plans a loop, and an end typed in the end box isn't
+    # lost to old text left in the "Ask in plain English" box.
+    form_end = ((body.get("end") or {}).get("address") or "").strip()
+    if text and said.get("end_place"):
+        end_address = said["end_place"]
+    elif text and re.search(r"\b(loop|loops|round trip|vuelta|circuito)\b", text, re.I):
+        end_address = ""
     else:
-        end_address = ((body.get("end") or {}).get("address") or "").strip()
+        end_address = form_end
     if end_address:
         kwargs["end_name"], *end_point = ai._end_point(end_address, use_llm=use_llm)
         kwargs["end"] = tuple(end_point)

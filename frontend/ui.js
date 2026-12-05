@@ -209,8 +209,9 @@
     if (MODE_NAMES[mode] && mode !== state.mode) setMode(mode);
     // A to B: the route's length isn't a distance choice, so the buttons keep theirs.
     if (request.distance_km && !request.end) setDistance(Math.round(request.distance_km * 2) / 2);
-    // Loop or A to B as planned: words without an end point plan a loop, so the end box closes.
-    setEndPoint(Boolean(request.end), false);
+    // Loop or A to B as planned (words asking for a loop close the end box). An older API
+    // sends no "end" at all: leave the box as the runner left it.
+    if ("end" in request) setEndPoint(Boolean(request.end), false);
     if (request.end && request.end.address) $("#end").value = request.end.address;
     for (const [name, on] of Object.entries(request.preferences || {})) {
       const box = $(`#planner input[name="${CSS.escape(name)}"]`);

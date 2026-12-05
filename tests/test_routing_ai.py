@@ -995,6 +995,12 @@ def test_plain_english_is_a_loop_unless_it_names_an_end(app_client, monkeypatch)
     # The end box is still filled in, but the words name no end: a loop.
     loop = _post(app_client, "test end", text="2k loop from BMCC").json()
     assert loop["request"]["end"] is None and loop["request"]["distance_km"] == 2
+    # Words that say nothing about loop or end leave it to the end box (old text in the box
+    # must not throw away an end typed in the end box)...
+    boxed = _post(app_client, "test end", text="from BMCC at noon").json()
+    assert boxed["request"]["end"]["address"] == END[0]
+    # ...and with the end box empty, plain English is a loop.
+    assert _post(app_client, None, text="from BMCC at noon").json()["request"]["end"] is None
     # Words that name an end plan A to B, even with the end box empty.
     to_b = _post(app_client, None, text="from BMCC to test end").json()
     assert to_b["request"]["end"]["address"] == END[0]

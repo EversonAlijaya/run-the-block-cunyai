@@ -35,6 +35,7 @@ from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
 from rtb.mcp_server import MountedMCP
+from rtb.public_pages import router as public_pages
 from rtb.planner import plan, plan_for_app, prepare
 from rtb.sun import NYC_TZ
 
@@ -63,6 +64,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+app.include_router(public_pages)  # /privacy, /terms, /support, /icon.png, store domain checks
 
 
 @app.exception_handler(RequestValidationError)

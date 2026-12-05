@@ -35,7 +35,7 @@ import shapely
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 from typing_extensions import NotRequired, TypedDict
 
@@ -43,6 +43,7 @@ from rtb import ai, planner
 from rtb.sun import NYC_TZ, is_dark
 
 MAP_URL = os.getenv("RTB_MAP_URL", "https://map-production-fa049268.up.railway.app")
+PUBLIC_URL = os.getenv("RTB_PUBLIC_URL", "https://route-api-production-7862de6f.up.railway.app")
 MAX_CONCURRENT = int(os.getenv("RTB_MCP_MAX_CONCURRENT", "2"))
 WAIT_S = 25           # how long a call waits for a free slot before saying the planner is busy
 ROUTE_POINTS = 40     # points of the loop returned, enough for a chatbot to draw it
@@ -76,6 +77,7 @@ mcp = MCPServer(
     title="Run the Block: lower-crash-risk running loops in NYC",
     instructions=INSTRUCTIONS,
     website_url=MAP_URL,
+    icons=[Icon(src=f"{PUBLIC_URL}/icon.png", mime_type="image/png", sizes=["512x512"])],
     version="1.0.0",
 )
 

@@ -842,3 +842,19 @@ textarea:focus, input:focus, button:focus-visible {
 @media (max-width: 960px) and (prefers-reduced-motion: reduce) {
   #planner, #results { transition: none !important; }
 }
+
+/* ---------- Download GPX: the route for Strava, Runna, Garmin or a watch (gpx.js) ---------- */
+#export-run { display: grid; gap: 6px; padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--line); }
+#export-run[hidden] { display: none; }
+.export-row { display: flex; gap: 8px; }
+.export-btn {
+  flex: 1; min-height: 42px; padding: 9px 10px; border: 2px solid var(--route); border-radius: 8px;
+  background: transparent; color: var(--route-text); font: inherit; font-weight: 700; cursor: pointer;
+}
+.export-btn:hover { background: rgba(11, 122, 85, 0.08); }
+.export-btn[hidden] { display: none; }
+.export-help { font-size: 13px; color: var(--muted); }
+.export-help summary { cursor: pointer; font-weight: 600; }
+.export-help ul { margin: 6px 0 0; padding-left: 18px; }
+.export-help li + li { margin-top: 4px; }
+@media (max-width: 960px) { .export-btn { min-height: 46px; } }

@@ -68,6 +68,11 @@ with each other. Problems come back as `{"error": "..."}`.
 debugging shape above. Before putting the API online, set `RTB_ALLOWED_ORIGINS` to the site's
 address.
 
+`GET /route.gpx?lat=..&lon=..&km=5&time=21:00` returns the same route as a GPX 1.1 file
+(`rtb/gpx.py`; optional `prefer_parks`, `avoid_busy`, `end_lat`/`end_lon`, and `name` for the
+title), to import into Strava, Garmin Connect, Komoot or a watch app. The connector links to
+it; the map site writes the same file in the browser (`frontend/gpx.js`).
+
 ## For chatbots (MCP connector)
 
 The API also serves an MCP connector at `/mcp` (`rtb/mcp_server.py`): add

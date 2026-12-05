@@ -114,7 +114,7 @@
           <p id="hour-insight">Drag to plan the same route for another hour.</p>
         </div>
         <div id="map-loading" role="status" hidden>
-          <span class="spinner" aria-hidden="true"></span>Finding a safer route…
+          <span class="spinner" aria-hidden="true"></span>Finding your route…
         </div>
         <div id="map-legend" class="map-card">
           <button type="button" id="legend-toggle" class="legend-toggle" aria-expanded="false">Legend</button>
@@ -146,6 +146,24 @@
       </div>
 
       <div id="route-results" hidden>
+        <!-- Take the route to Strava, Garmin, Komoot or a watch (gpx.js). -->
+        <section id="export-run" hidden>
+          <div class="export-row">
+            <button type="button" id="gpx-download" class="export-btn">Download GPX</button>
+            <button type="button" id="gpx-share" class="export-btn" hidden>Send to an app</button>
+          </div>
+          <details class="export-help">
+            <summary>Run it with Strava, Runna, Garmin or your watch</summary>
+            <ul>
+              <li><strong>Strava:</strong> on strava.com, import the file into your routes.</li>
+              <li><strong>Runna:</strong> save it as a public route in Strava, then add it to a
+                workout with <em>Add Route</em> (Runna Labs, Apple Watch).</li>
+              <li><strong>Garmin Connect, Komoot, Suunto:</strong> import the file as a course or
+                route, then send it to your watch.</li>
+            </ul>
+          </details>
+        </section>
+
         <section id="score-card">
           <p class="section-title">Route risk score</p>
           <div class="score-line">
@@ -259,5 +277,6 @@
   <script src="ui.js"></script>
   <script src="follow.js"></script>
   <script src="suggest.js"></script>
+  <script src="gpx.js"></script>
 </body>
 </html>

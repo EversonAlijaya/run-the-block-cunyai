@@ -317,6 +317,7 @@
     const button = $("#find");
     button.disabled = true;
     button.textContent = "Finding a route…";
+    document.dispatchEvent(new CustomEvent("rtb:planning"));
     showPlanMessage(["The first route in a new area takes a few seconds while its streets load."], false);
     try {
       const plan = await planRoute(buildRequest(includeText));
@@ -326,14 +327,12 @@
       showWarnings(plan.warnings);
       showPlanMessage([], false);
       state.hasRoute = true;
-      // On a phone the map sits under the form: bring the new route into view.
-      if (includeText && window.matchMedia("(max-width: 960px)").matches) {
-        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        $("#map-wrap").scrollIntoView({ behavior: reduce ? "auto" : "smooth", block: "start" });
-      }
+      // The phone layout (mobile.js) puts the form away and shows the route in its bottom bar.
+      document.dispatchEvent(new CustomEvent("rtb:route", { detail: plan }));
     } catch (err) {
       console.error(err);
       showPlanMessage([err.message], true);
+      document.dispatchEvent(new CustomEvent("rtb:plan-failed"));
     } finally {
       state.busy = false;
       button.disabled = false;

@@ -31,6 +31,24 @@ colours live in CSS variables at the top of `style.css`, and dark mode only over
 The map turns dark with a CSS filter on the same tiles, and the route lines switch colour in
 `ui.js`. (CARTO's "Voyager" tiles were tried first; they now need an API key.)
 
+**On a phone** (screens up to 960 px wide; `mobile.js` and the "Phones" part of `style.css`).
+Runners use this in one hand while moving, so the map fills the screen:
+
+- The request form and the route details are sheets that slide up from the bottom. Tap
+  **Close**, or the map, to put one away.
+- A bar along the bottom shows the route in one line ("4.6 km · 28 min · risk 15") with
+  **Details** and **Edit** buttons. Before the first route it has one button, **Plan a route**.
+- Finding a route puts the form away and shows the route on the whole map. If the planner
+  answers with an error, the form comes back with the message.
+- **Follow me** is a large button by the thumb, and its readout runs across the top of the map.
+- The legend starts as a small **Legend** button so it doesn't cover the route. Loading errors
+  still show.
+- Buttons and boxes are at least 44 px tall, and text boxes use 16 px text so iPhones don't
+  zoom in when one is tapped.
+
+`ui.js` tells `mobile.js` what the planner is doing with three events on `document`:
+`rtb:planning`, `rtb:route` (the plan is in `event.detail`) and `rtb:plan-failed`.
+
 **Follow me** (`follow.js`). The button on the map shows the runner's live position as a blue
 dot and keeps the map centred on it, using `navigator.geolocation.watchPosition`.
 

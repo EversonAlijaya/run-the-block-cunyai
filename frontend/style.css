@@ -314,7 +314,6 @@ textarea:focus, input:focus, button:focus-visible {
 .bar-row.unused { opacity: 0.45; }
 .bar-row[data-layer="crash"] .fill { background: var(--crash); }
 .bar-row[data-layer="lighting"] .fill { background: var(--night); }
-.bar-row[data-layer="heat"] .fill { background: var(--heat); }
 .bar-row[data-layer="crime"] .fill { background: var(--crime); }
 .bar-label { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .bar-detail { font-weight: 400; color: var(--muted); font-size: 12px; text-align: right; }

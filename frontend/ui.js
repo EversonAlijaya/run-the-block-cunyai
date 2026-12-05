@@ -13,8 +13,8 @@
   const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
-  const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"], heat: ["crash", "heat"] };
-  const MISSING = { heat: "No heat data yet", crime: "No crime data for this area" };
+  const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"], heat: ["crash"] };
+  const MISSING = { crime: "No crime data for this area" };
   // How the weights are shown (route.risk.weights comes from the planner, rtb/risk.py).
   const WEIGHT_NAMES = { crash: "Crashes", lighting: "Dark streets", crime: "Reported crime",
                          park_bonus: "Car-free park paths" };
@@ -161,7 +161,6 @@
       lighting: (l) => `${l.count} streetlight ${l.count === 1 ? "complaint" : "complaints"}`,
       crime: (l) => `${l.count} violent-crime ${l.count === 1 ? "report" : "reports"} · ` +
         `${perKm(l.count, route.length_m)} per km`,
-      heat: () => "",
     };
     const counted = route.risk.counted || MODE_LAYERS[mode] || [];
     for (const row of $$(".bar-row")) {

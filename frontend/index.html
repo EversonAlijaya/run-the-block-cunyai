@@ -53,7 +53,12 @@
       <section>
         <label for="start" class="section-title">Start address</label>
         <div class="start-row">
-          <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place">
+          <!-- Suggestions while typing (suggest.js). -->
+          <div class="start-field">
+            <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="start-suggestions">
+            <ul id="start-suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
+          </div>
           <button type="button" id="use-location" class="field-btn">Use my location</button>
         </div>
         <p id="start-note" class="field-note" role="status" hidden></p>
@@ -244,5 +249,6 @@
   <script src="mobile.js"></script>
   <script src="ui.js"></script>
   <script src="follow.js"></script>
+  <script src="suggest.js"></script>
 </body>
 </html>

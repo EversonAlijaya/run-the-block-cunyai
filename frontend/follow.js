@@ -84,8 +84,15 @@
     state = next;
     button.dataset.state = next;
     button.setAttribute("aria-pressed", String(next !== "off"));
-    button.textContent = { off: "Follow me", following: "Following · stop", paused: "Re-center" }[next];
+    // On a phone "Following" alone: shorter, so the open legend beside it doesn't cover it.
+    // A tap still stops it, and screen readers hear that (aria-label).
+    const following = narrow.matches ? "Following" : "Following · stop";
+    button.textContent = { off: "Follow me", following, paused: "Re-center" }[next];
+    if (next === "following") button.setAttribute("aria-label", "Following: press to stop");
+    else button.removeAttribute("aria-label");
   }
+  const narrow = window.matchMedia("(max-width: 960px)"); // the phone layout (style.css)
+  narrow.addEventListener("change", () => setState(state));
 
   // ---------- Keeping the phone screen on while following ----------
   async function keepScreenOn() {

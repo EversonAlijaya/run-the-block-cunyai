@@ -103,6 +103,13 @@ the map works: `docs/mcp.md`.
   resized to within 10% of the distance; the lowest-risk one wins.
 - **AI:** Gemini (Claude as automatic backup) reads the request and writes the explanation from
   the facts only; NYC GeoSearch finds the start place; rules take over if every AI fails.
+  A start the search can't match word for word (a nickname like "nyu third north", which it
+  answered with North Third Street in Brooklyn) goes to the AI for a street address, which
+  GeoSearch then finds; the start box shows both ("NYU Third Avenue North (75 3 Avenue)").
+  An unsure AI answers nothing and the search's answer stays (`ai.geocode`, `ai.ai_address`).
+  Only whole words count as a full match: "the met" fits Metro Tech ("met" starts "Metro"),
+  so it still goes to the AI. The page also suggests places while the runner types
+  (`frontend/suggest.js`, GeoSearch autocomplete); a picked suggestion is always a full match.
   Model: gemini-3.6-flash with minimal thinking, about 1 s per call (gemini-3.8-flash took
   17 s and ran out of quota). Each AI call gets 8 s, and a provider that fails is skipped for
   60 s, so a plan never waits on a broken AI twice (`LLM_TIMEOUT_S`, `LLM_COOLDOWN_S`).

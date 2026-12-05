@@ -471,7 +471,8 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     notes: list[str] = []
     kwargs: dict = {}
     if not said.get("start_place"):
-        name, lat, lon = ai._start_point(address or None, notes, use_geocoder=bool(address))
+        name, lat, lon = ai._start_point(address or None, notes, use_geocoder=bool(address),
+                                         use_llm=use_llm)
         kwargs["start"] = (lat, lon)
     if not said.get("distance_km"):
         try:

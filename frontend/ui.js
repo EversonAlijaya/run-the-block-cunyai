@@ -49,8 +49,15 @@
   });
   const routeGroup = L.layerGroup([routeCasing, routeLine]);
   const startMarker = L.marker([0, 0], {
-    icon: L.divIcon({ className: "", html: '<div class="start-marker"></div>', iconSize: [16, 16] }),
+    // A pin with its tip on the spot, like the start of a route in a maps app.
+    icon: L.divIcon({
+      className: "",
+      html: '<div class="start-pin"><span class="start-pin-head"></span><span class="start-pin-label">Start</span></div>',
+      iconSize: [30, 40],
+      iconAnchor: [15, 38],
+    }),
     keyboard: false,
+    zIndexOffset: 500,
     title: "Start and finish",
   });
   layersControl.addOverlay(routeGroup, "Your route");
@@ -63,8 +70,9 @@
     routeCasing.setLatLngs(plan.route.coordinates);
     routeLine.setLatLngs(plan.route.coordinates);
     const start = plan.request.start;
-    if (Number.isFinite(start.lat) && Number.isFinite(start.lng)) startMarker.setLatLng([start.lat, start.lng]);
-    else startMarker.setLatLng(plan.route.coordinates[0]);
+    // The pin goes where the route itself begins (the street corner nearest the address).
+    if (plan.route.coordinates.length) startMarker.setLatLng(plan.route.coordinates[0]);
+    else if (Number.isFinite(start.lat) && Number.isFinite(start.lng)) startMarker.setLatLng([start.lat, start.lng]);
     for (const layer of [shortestLine, routeGroup, startMarker]) {
       if (!map.hasLayer(layer)) layer.addTo(map);
     }
@@ -315,7 +323,8 @@
     state.busy = true;
     const button = $("#find");
     button.disabled = true;
-    button.textContent = "Finding a route…";
+    button.textContent = "Finding a safer route…";
+    $("#map-loading").hidden = false; // spinner over the map until the answer arrives
     document.dispatchEvent(new CustomEvent("rtb:planning"));
     showPlanMessage(["The first route in a new area takes a few seconds while its streets load."], false);
     try {
@@ -336,6 +345,7 @@
       state.busy = false;
       button.disabled = false;
       button.textContent = "Find my route";
+      $("#map-loading").hidden = true;
     }
   }
 

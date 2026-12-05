@@ -4,6 +4,12 @@
 // a secure page: https:// or localhost. The position stays in the browser; nothing is sent
 // anywhere. With a route on screen it also says how far along the route the runner is.
 //
+// Like a maps app, the dot has a see-through cone showing which way the phone faces. That
+// comes from the phone's compass (DeviceOrientationEvent): "webkitCompassHeading" on iPhone,
+// which first needs the runner's OK (asked when Follow me is tapped), and
+// "deviceorientationabsolute" on Android. Without a compass, the direction of travel from GPS
+// is used while the runner is moving.
+//
 // The button has three states:
 //   off        nothing is tracked
 //   following  the dot moves and the map stays centred on it
@@ -25,7 +31,11 @@
   let lastPosition = null;
 
   const dot = L.marker([0, 0], {
-    icon: L.divIcon({ className: "", html: '<div class="me-dot"></div>', iconSize: [18, 18] }),
+    icon: L.divIcon({
+      className: "",
+      html: '<div class="me"><div class="me-cone" hidden></div><div class="me-dot"></div></div>',
+      iconSize: [18, 18],
+    }),
     keyboard: false, interactive: false, zIndexOffset: 1000, title: "You are here",
   });
   const accuracyRing = L.circle([0, 0], {
@@ -95,13 +105,79 @@
     if (document.visibilityState === "visible" && state !== "off") keepScreenOn();
   });
 
+  // ---------- Which way the phone faces ----------
+  const COMPASS_FRESH_MS = 3000; // after this long without a compass reading, GPS may answer
+  const GPS_MOVING_MPS = 0.7;    // GPS direction means nothing when standing still
+  let coneAngle = null;          // degrees the cone is turned; keeps counting past 360
+  let lastCompassAt = 0;
+
+  // heading: degrees clockwise from north (0 = north, 90 = east).
+  function showHeading(heading) {
+    if (!Number.isFinite(heading)) return;
+    const cone = dot.getElement() && dot.getElement().querySelector(".me-cone");
+    if (!cone) return; // the dot isn't on the map yet
+    if (coneAngle === null) {
+      coneAngle = heading;
+    } else {
+      // Turn the short way round: from 350 to 10 is +20 degrees, not -340.
+      const turn = ((heading - coneAngle) % 360 + 540) % 360 - 180;
+      if (Math.abs(turn) < 2) return; // ignore compass jitter
+      coneAngle += turn;
+    }
+    cone.style.transform = `rotate(${coneAngle}deg)`;
+    cone.hidden = false;
+  }
+
+  function onCompass(event) {
+    let heading = null;
+    if (Number.isFinite(event.webkitCompassHeading)) {
+      heading = event.webkitCompassHeading; // iPhone: already clockwise from north
+    } else if (event.absolute && Number.isFinite(event.alpha)) {
+      heading = 360 - event.alpha;          // Android: alpha counts the other way round
+    }
+    if (heading === null) return;
+    // The compass reads along the top of the phone; add how far the screen itself is turned.
+    const turned = (screen.orientation && screen.orientation.angle) || 0;
+    lastCompassAt = Date.now();
+    showHeading((heading + turned + 360) % 360);
+  }
+
+  function startCompass() {
+    const Orientation = window.DeviceOrientationEvent;
+    if (!Orientation) return;
+    const listen = () => {
+      // Android sends compass readings on "deviceorientationabsolute"; iPhone on "deviceorientation".
+      window.addEventListener("deviceorientationabsolute", onCompass);
+      window.addEventListener("deviceorientation", onCompass);
+    };
+    if (typeof Orientation.requestPermission === "function") {
+      // iPhone asks the runner first, and only lets a page ask from inside a tap.
+      Orientation.requestPermission()
+        .then((answer) => { if (answer === "granted") listen(); })
+        .catch(() => { /* refused or not possible: GPS direction is used instead */ });
+    } else {
+      listen();
+    }
+  }
+
+  function stopCompass() {
+    window.removeEventListener("deviceorientationabsolute", onCompass);
+    window.removeEventListener("deviceorientation", onCompass);
+    coneAngle = null;
+    lastCompassAt = 0;
+  }
+
   // ---------- Positions ----------
   function onPosition(position) {
-    const { latitude: lat, longitude: lng, accuracy } = position.coords;
+    const { latitude: lat, longitude: lng, accuracy, heading, speed } = position.coords;
     lastPosition = [lat, lng];
     dot.setLatLng(lastPosition);
     accuracyRing.setLatLng(lastPosition).setRadius(Number.isFinite(accuracy) ? accuracy : 0);
     if (!map.hasLayer(dot)) { accuracyRing.addTo(map); dot.addTo(map); }
+    // No compass (or it went quiet): use the direction of travel, when actually moving.
+    if (Date.now() - lastCompassAt > COMPASS_FRESH_MS && Number.isFinite(heading) && speed > GPS_MOVING_MPS) {
+      showHeading(heading);
+    }
     if (state === "following") {
       map.setView(lastPosition, Math.max(map.getZoom(), FOLLOW_ZOOM), { animate: true });
     }
@@ -141,6 +217,7 @@
     lastAlong = 0;
     setState("following");
     showStatus("Finding you… allow location if your browser asks.");
+    startCompass(); // first: iPhone only allows its compass question straight from the tap
     watchId = navigator.geolocation.watchPosition(onPosition, onError, WATCH_OPTIONS);
     keepScreenOn();
   }
@@ -149,6 +226,7 @@
     if (watchId !== null) navigator.geolocation.clearWatch(watchId);
     watchId = null;
     lastPosition = null;
+    stopCompass();
     map.removeLayer(dot);
     map.removeLayer(accuracyRing);
     letScreenSleep();

@@ -38,8 +38,10 @@ Runners use this in one hand while moving, so the map fills the screen:
   **Close**, or the map, to put one away.
 - A bar along the bottom shows the route in one line ("4.6 km · 28 min · risk 15") with
   **Details** and **Edit** buttons. Before the first route it has one button, **Plan a route**.
-- Finding a route puts the form away and shows the route on the whole map. If the planner
-  answers with an error, the form comes back with the message.
+- Pressing **Find my route** puts the form away at once, so the map shows, with a spinner
+  and "Finding a safer route…" over it. When the route arrives the map fits to it and the
+  bar shows the summary. If the planner answers with an error, the form comes back with
+  the message.
 - **Follow me** is a large button by the thumb, and its readout runs across the top of the map.
 - The legend starts as a small **Legend** button so it doesn't cover the route. Loading errors
   still show.
@@ -59,6 +61,11 @@ dot and keeps the map centred on it, using `navigator.geolocation.watchPosition`
   tall buildings.
 - Drag the map to look around: the button becomes **Re-center**. Press **Following · stop** to
   turn it off.
+- The dot has a see-through cone showing which way the phone faces, from the phone's compass
+  (`DeviceOrientationEvent`): `webkitCompassHeading` on iPhone, `deviceorientationabsolute`
+  on Android. iPhones ask the runner to allow "Motion & Orientation" when Follow me is
+  tapped. Without a compass, the cone uses the direction of travel from GPS while moving.
+- The route's start and finish is a green pin labelled "Start".
 - While following, the page asks the phone to keep its screen on (where the browser allows it).
 - The position stays in the browser. Nothing is sent to the route API or to Supabase.
 

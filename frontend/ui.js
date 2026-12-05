@@ -110,7 +110,7 @@
     options.forEach((option, i) => {
       if (i === chosen) return;
       L.polyline(option.coordinates, { ...ALT_STYLE, color: colors().route })
-        .bindTooltip(`Route ${i + 1}: ${km(option.length_m)}, risk ${option.risk.score}. Tap to use it.`,
+        .bindTooltip(`Route ${i + 1}: ${km(option.length_m)}, risk ${option.risk.score}/100. Tap to use it.`,
                      { sticky: true })
         .on("click", () => chooseRoute(i))
         .addTo(altGroup);
@@ -201,10 +201,12 @@
   // switches Daytime / After dark by the real sunset. A mode button lets the planner pick the
   // hour again, and the slider follows the answer.
   const hourLabel = (h) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+  // Two sliders show the same hour: the map's, and the plan form's (phones, where the form
+  // covers the map's). The form's only picks the hour; "Find my route" plans it.
   function setHour(h) {
     state.hour = h;
-    $("#hour").value = String(h);
-    $("#hour-value").textContent = hourLabel(h);
+    for (const id of ["hour", "form-hour"]) $(`#${id}`).value = String(h);
+    for (const id of ["hour-value", "form-hour-value"]) $(`#${id}`).textContent = hourLabel(h);
   }
   // The hour a plan is for, in New York, rounded like the planner rounds (9:57 PM -> 10 PM).
   function nycHour(iso) {
@@ -222,8 +224,16 @@
     if (state.busy) state.hourPending = true; // plan for the last hour once this one is back
     else findRoute(false);
   });
+  $("#form-hour").addEventListener("input", () => {
+    $("#form-hour-value").textContent = hourLabel(Number($("#form-hour").value));
+  });
+  $("#form-hour").addEventListener("change", () => {
+    setHour(Number($("#form-hour").value));
+    state.useHour = true;
+  });
 
-  // "At 10 PM: 40% fewer injury crashes and 25% fewer violent-crime reports than the shortest loop."
+  // "40% fewer injury crashes and 25% fewer violent-crime reports than the shortest loop."
+  // (The hour is already in the card's "Run at 10 PM" line.)
   function renderHourInsight(plan) {
     const el = $("#hour-insight");
     const { route, shortest } = plan;
@@ -241,9 +251,10 @@
       change(route.crashes_passed, shortest.crashes_passed, "injury crashes"),
       ourCrime && theirCrime ? change(ourCrime.count, theirCrime.count, "violent-crime reports") : null,
     ].filter(Boolean);
+    const sentence = parts.join(" and ");
     el.textContent = parts.length
-      ? `At ${hourLabel(hour)}: ${parts.join(" and ")} than the shortest loop.`
-      : `At ${hourLabel(hour)}: the shortest loop passes no reported crashes or crime either.`;
+      ? `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} than the shortest loop.`
+      : "The shortest loop passes no reported crashes or crime either.";
   }
 
   // ---------- Right panel ----------
@@ -276,8 +287,8 @@
         score_difference: short.risk.score - route.risk.score,
       } : basePlan.comparison,
       explanation: `Route ${i + 1} runs mostly on different streets from Route 1, the planner's top ` +
-        `pick (risk ${top.risk.score}). This one is ${km(route.length_m)} with a risk score of ` +
-        `${route.risk.score}${route.risk.score > top.risk.score ? ", a little higher by the same measure" : ""}.`,
+        `pick (risk ${top.risk.score}/100). This one is ${km(route.length_m)} with a risk score of ` +
+        `${route.risk.score}/100${route.risk.score > top.risk.score ? ", a little higher by the same measure" : ""}.`,
     };
   }
 
@@ -304,7 +315,7 @@
       const elsewhere = new Set(options.filter((_, j) => j !== i).flatMap((o) => unique(o.main_streets)));
       const own = unique(option.main_streets).filter((s) => !elsewhere.has(s));
       const streets = (own.length ? own : unique(option.main_streets)).slice(0, 2).join(", ");
-      facts.textContent = `${km(option.length_m)} · ${option.minutes} min · risk ${option.risk.score}` +
+      facts.textContent = `${km(option.length_m)} · ${option.minutes} min · risk ${option.risk.score}/100` +
         (streets ? ` · via ${streets}` : "");
       button.append(title, facts);
       button.addEventListener("click", () => chooseRoute(i));

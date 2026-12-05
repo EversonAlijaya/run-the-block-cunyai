@@ -73,6 +73,12 @@
         </div>
       </section>
 
+      <!-- Phones only (style.css): the map's time slider is behind this sheet there. -->
+      <section id="form-time">
+        <label for="form-hour" class="section-title">Run at <strong id="form-hour-value">–</strong></label>
+        <input type="range" id="form-hour" min="0" max="23" step="1" value="12">
+      </section>
+
       <section>
         <span class="section-title">Preferences</span>
         <label class="check"><input type="checkbox" name="avoid_busy_roads"> Avoid busy roads</label>
@@ -231,6 +237,7 @@
           integrity="sha384-mFKkGiGvT5vo1fEyGCD3hshDdKmW3wzXW/x+fWriYJArD0R3gawT6lMvLboM22c0"
           crossorigin="anonymous"></script>
   <!-- config.js holds the Supabase URL and key, and optionally the /plan URL. Git-ignored: copy config.example.js. -->
+  <script src="darkmap.js"></script>
   <script src="config.js" onerror="window.RTB_CONFIG_MISSING = true"></script>
   <script src="app.js"></script>
   <script src="plan.js"></script>

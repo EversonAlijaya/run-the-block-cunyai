@@ -57,9 +57,9 @@
   --box-bg: #10241c;
   --box-border: #1f4636;
   --limits-bg: #12181d;
-  --map-bg: #1a1f24;
-  /* Grey map turned dark: light roads and labels on a dark ground. */
-  --basemap-filter: grayscale(100%) invert(100%) brightness(0.9) contrast(0.85);
+  --map-bg: #1d2a44; /* the dark map's ground, shown while tiles load */
+  /* No filter: darkmap.js recolours the tiles themselves (navy ground, teal parks, dark water). */
+  --basemap-filter: none;
 }
 
 * { box-sizing: border-box; }
@@ -269,7 +269,7 @@ textarea:focus, input:focus, button:focus-visible {
 #map-warnings li { margin: 2px 0; }
 #map { position: absolute; inset: 0; }
 
-/* The basemap is colourful in light mode; dark mode turns it grey and dark with a filter. */
+/* The basemap is colourful in light mode; in dark mode darkmap.js recolours each tile. */
 /* Each tile is filtered on its own, not the whole moving layer: Safari on iPhone can leave
    a strip of one big filtered layer unpainted. */
 .basemap .leaflet-tile { filter: var(--basemap-filter); }
@@ -297,6 +297,12 @@ textarea:focus, input:focus, button:focus-visible {
 .time-label strong { color: var(--route-text); }
 #hour { width: 100%; margin: 6px 0 2px; accent-color: var(--route-text); }
 #hour-insight { margin: 0; color: var(--muted); }
+#form-time { display: none; } /* phones only, below */
+#form-time .section-title strong { color: var(--route-text); text-transform: none; }
+#form-hour {
+  width: 100%; min-height: 32px; margin: 4px 0 0; accent-color: var(--route-text);
+  border-radius: 999px; /* its focus ring follows: a rounded outline, not a box */
+}
 .legend-row .value { margin-left: 4px; }
 
 .line { display: inline-block; width: 22px; height: 0; margin-right: 8px; }
@@ -677,7 +683,7 @@ textarea:focus, input:focus, button:focus-visible {
   .bar-actions { display: flex; gap: 8px; flex: none; }
   .bar-btn {
     min-height: 44px;
-    padding: 0 14px;
+    padding: 0 14px 1px; /* nudges the text a pixel up, so it looks centred in the pill */
     border: 1px solid var(--field-border);
     border-radius: 22px;
     background: var(--field-bg);
@@ -706,7 +712,15 @@ textarea:focus, input:focus, button:focus-visible {
   /* On the map: Follow me by the thumb, its readout across the top, the legend out of the way. */
   .map-tools { display: contents; }
   .map-tools > * { position: absolute; z-index: 1000; }
-  #theme-toggle { top: 64px; right: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  /* An icon under the layers button, narrow enough to sit beside the time slider card. The words
+     stay for screen readers (font-size 0 hides them only on screen). */
+  #theme-toggle {
+    top: 64px; right: 10px; width: 44px; min-height: 44px; padding: 0;
+    font-size: 0; display: grid; place-items: center;
+  }
+  #theme-toggle::before { content: "\263E"; font-size: 20px; line-height: 1;            /* moon */
+    transform: translateY(5px); }               /* the glyph sits high: this centres it */
+  #theme-toggle[aria-pressed="true"]::before { content: "\2600\FE0E"; font-size: 20px; transform: translateY(5px); } /* sun, not the emoji */
   #follow {
     right: 12px;
     bottom: 30px;                              /* clear of the map's credit line */
@@ -715,8 +729,20 @@ textarea:focus, input:focus, button:focus-visible {
     border-radius: 28px;
     font-size: 17px;
   }
-  #time-card { left: 10px; right: 64px; width: auto; max-width: none; font-size: 14px; }
-  #hour { min-height: 32px; }                  /* easy to grab with a thumb */
+  /* Compact, from the top of the layers button to the bottom of the theme button (10-108px). */
+  #time-card {
+    left: 10px; right: 64px; width: auto; max-width: none;
+    padding: 7px 11px 8px; font-size: 13px; line-height: 1.3;
+  }
+  #hour { min-height: 28px; margin: 1px 0 0; } /* still easy to grab with a thumb */
+  #form-time { display: block; }
+  /* The layers button: the same 44px circle as the theme button under it. */
+  .leaflet-touch .leaflet-control-layers {
+    border: 1px solid var(--line);
+    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  }
+  .leaflet-control-layers:not(.leaflet-control-layers-expanded) { border-radius: 50%; overflow: hidden; }
+  .leaflet-touch .leaflet-control-layers-toggle { width: 42px; height: 42px; background-size: 22px; }
   #follow-status {
     z-index: 1001;                             /* over the time slider while following */
     top: 10px;
@@ -748,7 +774,7 @@ textarea:focus, input:focus, button:focus-visible {
   body.layers-open #theme-toggle, body.layers-open #follow-status, body.layers-open #time-card { visibility: hidden; }
   .start-row .field-btn { min-height: 46px; font-size: 15px; }
   .field-note { font-size: 14px; }
-  #map-legend.collapsed { padding: 2px 8px; }
+  #map-legend.collapsed { padding: 2px 12px; border-radius: 22px; } /* a pill, like Follow me */
   #map-legend.collapsed .legend-row { display: none; }   /* errors (#message) still show */
   #map-legend:not(.collapsed) { z-index: 1001; }          /* open: over the Follow me button */
 }

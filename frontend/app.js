@@ -67,6 +67,24 @@ function heatMaxFor(zoom, maxAtCityZoom) {
   return maxAtCityZoom / Math.pow(2, (zoom - 11) / 2);
 }
 
+// Glow size. Each point's glow is a fixed number of pixels, so zoomed out, thousands of glows
+// overlapped into one cloud over whole boroughs. Below street zoom the glow shrinks (halving
+// every 2 zoom levels, like the map's scale), so only the densest spots still add up to colour.
+const HEAT_RADIUS = 10, HEAT_BLUR = 14, HEAT_FULL_SIZE_ZOOM = 14, HEAT_SCALE_POWER = 1.5, HEAT_MAX_CUTOFF = 0.3, HEAT_HAZE = 0.35;
+function heatStyleFor(zoom, maxAtCityZoom) {
+  const scale = Math.min(1, Math.max(0.3, Math.pow(2, (zoom - HEAT_FULL_SIZE_ZOOM) / 2)));
+  return {
+    // A smaller glow overlaps fewer neighbours, so the colour scale drops with its area:
+    // dense spots still reach full colour, thin ones stay faint.
+    max: heatMaxFor(zoom, maxAtCityZoom) * Math.pow(scale, HEAT_SCALE_POWER),
+    radius: Math.max(3, HEAT_RADIUS * scale),
+    blur: Math.max(4, HEAT_BLUR * scale),
+    // Zoomed out, the haze of thin areas is drawn much fainter (HEAT_HAZE of its strength), so
+    // the eye goes to the densest spots. 0 (draw everything as is) from street zoom on.
+    cutoff: HEAT_MAX_CUTOFF * (1 - scale) / 0.7,
+  };
+}
+
 // ---------- Map ----------
 // Optional starting view from the URL, e.g. index.html?lat=40.718&lng=-74.012&z=15
 const urlParams = new URLSearchParams(window.location.search);
@@ -84,9 +102,10 @@ const map = L.map("map", { preferCanvas: true }).setView(
 
 // OpenStreetMap's own standard tiles, in full colour: a colourful light street map, free for
 // light use like this, no key needed. (CARTO's "Voyager" style now needs an API key.)
-L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+// In dark mode the same tiles are recoloured like Google Maps at night (darkmap.js).
+const basemap = new RtbBasemap("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
-  className: "basemap", // dark mode turns these tiles grey and dark with a filter (style.css)
+  className: "basemap",
   attribution:
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · ' +
     'Data: <a href="https://opendata.cityofnewyork.us/">NYC Open Data</a>',
@@ -128,6 +147,7 @@ document.getElementById("theme-toggle").addEventListener("click", () => theme.se
 // The device changed (sunset schedule, system setting): follow it, unless the runner chose.
 deviceDark.addEventListener("change", (event) => { if (!savedTheme()) applyTheme(event.matches); });
 applyTheme(savedTheme() ? savedTheme() === "dark" : deviceDark.matches);
+theme.onChange(() => basemap.redraw()); // light tiles as they are, dark ones recoloured
 
 const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
 
@@ -195,8 +215,17 @@ L.HeatLayer.prototype._reset = function () {
 // A redraw already queued when the layer is switched off would find no map: skip it.
 const drawHeat = L.HeatLayer.prototype._redraw;
 L.HeatLayer.prototype._redraw = function () {
+  if (this._heat) this._heat.cutoff = this.options.cutoff || 0; // read by _colorize below
   if (this._map) drawHeat.call(this);
   else this._frame = null;
+};
+
+// Pixels fainter than the layer's cutoff are faded to a light haze (see heatStyleFor).
+const colorizeHeat = simpleheat.prototype._colorize;
+simpleheat.prototype._colorize = function (pixels, gradient) {
+  const cut = (this.cutoff || 0) * 255;
+  if (cut > 0) for (let i = 3; i < pixels.length; i += 4) if (pixels[i] < cut) pixels[i] *= HEAT_HAZE;
+  colorizeHeat.call(this, pixels, gradient);
 };
 
 // Once a zoom has finished, draw the heat again for the map as it now is. A zoom that was cut
@@ -210,10 +239,8 @@ map.on("zoomend", () => {
 const heatLayers = {};
 for (const layer of LAYERS) {
   const heat = L.heatLayer([], {
-    radius: 10,
-    blur: 14,
+    ...heatStyleFor(map.getZoom(), layer.heatMaxAtCityZoom),
     maxZoom: 16,
-    max: heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom),
     minOpacity: HEAT_MIN_OPACITY,
     gradient: layer.gradient,
   });
@@ -226,11 +253,11 @@ for (const layer of LAYERS) {
 // So only layers on the map are redrawn; the others get the right scale when they are added.
 function fitHeatToZoom(layer) {
   const heat = heatLayers[layer.key];
-  const max = heatMaxFor(map.getZoom(), layer.heatMaxAtCityZoom);
+  const style = heatStyleFor(map.getZoom(), layer.heatMaxAtCityZoom);
   if (map.hasLayer(heat)) {
-    heat.setOptions({ max });
+    heat.setOptions(style);
   } else {
-    L.setOptions(heat, { max });
+    L.setOptions(heat, style);
     if (heat._heat) heat._updateOptions(); // the canvas exists once the layer was shown
   }
 }

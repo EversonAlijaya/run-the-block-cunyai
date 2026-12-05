@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <!-- Light or dark follows the device's setting until the "Dark mode" button on the map is
        pressed; after that the choice is remembered (app.js). -->
   <meta name="theme-color" content="#141A1F">
@@ -40,6 +40,10 @@
   <main id="layout">
     <!-- Left: what the runner wants -->
     <form id="planner" class="panel" autocomplete="off">
+      <div class="sheet-head">
+        <span class="sheet-title">Plan your run</span>
+        <button type="button" class="sheet-close" data-sheet-close>Close</button>
+      </div>
       <section>
         <label for="ask" class="section-title">Ask in plain English</label>
         <textarea id="ask" rows="3"
@@ -82,6 +86,7 @@
       <div id="map-wrap">
         <div id="map"></div>
         <div id="map-legend" class="map-card">
+          <button type="button" id="legend-toggle" class="legend-toggle" aria-expanded="false">Legend</button>
           <div class="legend-row"><span class="line route"></span>Your route</div>
           <div class="legend-row"><span class="line shortest"></span>Shortest loop</div>
           <div class="legend-row" id="status-crashes"><span class="swatch crashes"></span>Injury crashes: <span class="value">waiting…</span></div>
@@ -100,6 +105,10 @@
 
     <!-- Right: why this route -->
     <aside id="results" class="panel">
+      <div class="sheet-head">
+        <span class="sheet-title">Route details</span>
+        <button type="button" class="sheet-close" data-sheet-close>Close</button>
+      </div>
       <div id="empty-state">
         <p class="section-title">Your route</p>
         <p class="muted">Type a request, or pick a start and a distance, then press <strong>Find my route</strong>.</p>
@@ -192,6 +201,15 @@
     </aside>
   </main>
 
+  <!-- Phones only (style.css): the route in one line, and the buttons that open the sheets. -->
+  <div id="sheet-bar">
+    <p id="bar-summary" role="status"></p>
+    <div class="bar-actions">
+      <button type="button" id="bar-details" class="bar-btn" hidden>Details</button>
+      <button type="button" id="bar-plan" class="bar-btn primary">Plan a route</button>
+    </div>
+  </div>
+
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
           integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
           crossorigin="anonymous"></script>
@@ -202,6 +220,7 @@
   <script src="config.js" onerror="window.RTB_CONFIG_MISSING = true"></script>
   <script src="app.js"></script>
   <script src="plan.js"></script>
+  <script src="mobile.js"></script>
   <script src="ui.js"></script>
   <script src="follow.js"></script>
 </body>

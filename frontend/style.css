@@ -456,11 +456,166 @@ textarea:focus, input:focus, button:focus-visible {
 [data-theme="dark"] .leaflet-container .leaflet-control-attribution a { color: #8ab4f8; }
 [data-theme="dark"] .leaflet-heatmap-layer { opacity: 0.85; }
 
-/* ---------- Small screens: stack the columns ---------- */
+/* Only the phone layout shows these (below). */
+.sheet-head, #sheet-bar, .legend-toggle { display: none; }
+
+/* ---------- Phones ----------
+   Runners use this in one hand, outside, while moving. So the map fills the screen, and the
+   request form and the route details are sheets that slide up from the bottom (mobile.js).
+   A bar along the bottom shows the route in one line and opens either sheet. */
 @media (max-width: 960px) {
-  body { display: block; }
-  #layout { display: block; }
-  #map-wrap { height: 60vh; flex: none; }
-  #planner, #results { border: 0; border-bottom: 1px solid var(--line); overflow: visible; }
-  #topbar { padding: 10px 12px; }
+  :root { --bar-h: calc(60px + env(safe-area-inset-bottom, 0px)); }
+  html, body { overflow: hidden; }            /* the page itself never scrolls: sheets do */
+  body { height: 100vh; height: 100dvh; }     /* dvh: what is left when the browser's bars show */
+
+  /* Top bar: one row. The logo stands in for the name; the three modes share the rest. */
+  #topbar {
+    flex-wrap: nowrap;
+    gap: 8px;
+    padding: 8px 10px;
+    padding-top: max(8px, env(safe-area-inset-top, 0px));
+    padding-left: max(10px, env(safe-area-inset-left, 0px));
+    padding-right: max(10px, env(safe-area-inset-right, 0px));
+  }
+  .brand > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  #modes { flex: 1; }
+  .mode { flex: 1; min-height: 40px; padding: 8px 4px; font-size: 13px; white-space: nowrap; }
+
+  /* The map takes everything between the top bar and the bottom bar. */
+  #layout { display: block; position: relative; }
+  #map-col { position: absolute; inset: 0; padding-bottom: var(--bar-h); }
+  .leaflet-control-zoom { display: none; }    /* pinch to zoom; frees the top of the map */
+
+  /* The two sheets. */
+  #planner, #results {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 1100;                             /* above the map's own controls (1000) and the bar */
+    max-height: calc(100vh - 64px);
+    max-height: calc(100dvh - 64px);           /* a strip of map stays visible to tap it closed */
+    overflow-y: auto;
+    overscroll-behavior: contain;              /* scrolling a sheet never moves the page behind */
+    border: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.35);
+    padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(105%);
+    visibility: hidden;
+    transition: transform 0.25s ease, visibility 0s linear 0.25s;
+  }
+  body[data-sheet="plan"] #planner,
+  body[data-sheet="route"] #results {
+    transform: none;
+    visibility: visible;
+    transition: transform 0.25s ease, visibility 0s;
+  }
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -16px 6px;
+    padding: 10px 8px 6px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+  }
+  .sheet-title { font-size: 16px; font-weight: 700; }
+  .sheet-close {
+    min-height: 44px;
+    padding: 0 12px;
+    border: 0;
+    background: none;
+    color: var(--route-text);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+
+  /* The bottom bar. */
+  #sheet-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 1050;
+    min-height: var(--bar-h);
+    padding: 8px 12px calc(8px + env(safe-area-inset-bottom, 0px));
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+    background: var(--panel);
+    border-top: 1px solid var(--line);
+  }
+  #bar-summary { flex: 1; min-width: 0; margin: 0; font-size: 15px; font-weight: 700; line-height: 1.25; }
+  .bar-actions { display: flex; gap: 8px; flex: none; }
+  .bar-btn {
+    min-height: 44px;
+    padding: 0 14px;
+    border: 1px solid var(--field-border);
+    border-radius: 22px;
+    background: var(--field-bg);
+    color: var(--ink);
+    font: inherit;
+    font-size: 15px;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .bar-btn[hidden] { display: none; }
+  .bar-btn.primary { border-color: var(--route); background: var(--route); color: #fff; }
+
+  /* Form controls a thumb can hit. 16px text also stops iPhones zooming in on a tapped box. */
+  .panel section { margin-bottom: 12px; }
+  textarea, input[type="text"], input[type="number"] { padding: 11px 12px; font-size: 16px; }
+  /* Keep the form short, so some map shows above it. */
+  #ask { height: 68px; }
+  #planner .hint { display: none; }
+  #planner .check { display: inline-flex; margin-right: 14px; }
+  .segmented button { min-height: 46px; font-size: 15px; }
+  .check { min-height: 44px; margin: 0; font-size: 15px; }
+  .check input { width: 22px; height: 22px; }
+  #find { min-height: 52px; font-size: 17px; }
+  #results { font-size: 15px; }
+
+  /* On the map: Follow me by the thumb, its readout across the top, the legend out of the way. */
+  .map-tools { display: contents; }
+  .map-tools > * { position: absolute; z-index: 1000; }
+  #theme-toggle { top: 64px; right: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  #follow {
+    right: 12px;
+    bottom: 30px;                              /* clear of the map's credit line */
+    min-height: 56px;
+    padding: 0 22px;
+    border-radius: 28px;
+    font-size: 17px;
+  }
+  #follow-status {
+    top: 10px;
+    left: 10px;
+    right: 64px;                               /* clear of the layers button */
+    max-width: none;
+    padding: 10px 12px;
+    font-size: 16px;
+    font-weight: 700;
+    text-align: center;
+  }
+  #map-legend { left: 10px; bottom: 30px; max-width: min(290px, calc(100% - 20px)); }
+  .legend-toggle {
+    display: block;
+    min-height: 40px;
+    padding: 0 6px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  #map-legend.collapsed { padding: 2px 8px; }
+  #map-legend.collapsed .legend-row { display: none; }   /* errors (#message) still show */
+  #map-legend:not(.collapsed) { z-index: 1001; }          /* open: over the Follow me button */
+}
+@media (max-width: 960px) and (prefers-reduced-motion: reduce) {
+  #planner, #results { transition: none !important; }
 }

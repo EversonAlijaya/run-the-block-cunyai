@@ -31,7 +31,9 @@ from rtb.sun import NYC_TZ, is_dark
 # Timed on our key on Dec 4, 2026: gemini-3.6-flash with minimal thinking answered in about 1 s.
 # gemini-3.8-flash took 17 s even at "low" thinking, and its quota ran out (HTTP 429).
 GEMINI_DEFAULT_MODEL = "gemini-3.6-flash"
-OPENAI_DEFAULT_MODEL = "gpt-5.6-luna"
+# The model in the course's OpenAI notebook; $0.40 / $1.60 per 1M tokens in and out, so a plan
+# (two short calls) costs well under a tenth of a cent.
+OPENAI_DEFAULT_MODEL = "gpt-4.1-mini"
 ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5"
 TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "8"))  # per AI call; the rules answer after that
 CONNECT_TIMEOUT_S = 3

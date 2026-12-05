@@ -547,3 +547,15 @@ def test_app_reports_the_crime_layer_and_what_counted(monkeypatch):
 def test_crime_worries_in_text_dont_change_the_settings():
     # Crime's weight is set by the mode alone, so the parser has no crime setting.
     assert "avoid_crime" not in ai._rules_parse("5k from BMCC tonight, avoid muggings")
+
+
+def test_openai_backup_defaults_to_the_course_model(monkeypatch):
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    assert ai.OPENAI_DEFAULT_MODEL == "gpt-4.1-mini"
+
+
+def test_warm_up_never_raises(city, capsys):
+    from rtb import planner
+    planner.prepare(city)
+    planner.warm_up(("BMCC",))                    # known start: no lookup, uses the loaded city
+    assert "ready: BMCC" in capsys.readouterr().out

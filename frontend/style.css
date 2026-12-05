@@ -303,7 +303,8 @@ textarea:focus, input:focus, button:focus-visible {
   width: 100%; min-height: 32px; margin: 4px 0 0; accent-color: var(--route-text);
   border-radius: 999px; /* its focus ring follows: a rounded outline, not a box */
 }
-.legend-row .value { margin-left: 4px; }
+/* Label and value in one span, so a long row wraps like a sentence, not as two columns. */
+.legend-text { flex: 1; min-width: 0; }
 
 .line { display: inline-block; width: 22px; height: 0; margin-right: 8px; }
 .line.route { border-top: 4px solid var(--route); }
@@ -509,6 +510,57 @@ textarea:focus, input:focus, button:focus-visible {
   pointer-events: none; /* only the buttons take clicks, not the gaps */
 }
 .map-tools > * { pointer-events: auto; }
+/* The layers menu, open, goes over the buttons below it (on phones they also step aside). */
+.leaflet-top.leaflet-right { z-index: 1003; }
+
+/* Dark/light: a moon or sun in a 44px circle, under the layers button (same size and shape).
+   The words stay for screen readers (font-size 0 hides them only on screen). */
+#theme-toggle {
+  width: 44px; min-height: 44px; padding: 0; border-radius: 50%;
+  font-size: 0; display: grid; place-items: center;
+}
+#theme-toggle::before { content: "\263E"; font-size: 20px; line-height: 1;            /* moon */
+  transform: translateY(5px); }               /* the glyph sits high: this centres it */
+#theme-toggle[aria-pressed="true"]::before { content: "\2600\FE0E"; font-size: 20px; transform: translateY(5px); } /* sun, not the emoji */
+
+/* The layers button: the same 44px circle. */
+.leaflet-control-layers, .leaflet-touch .leaflet-control-layers {
+  border: 1px solid var(--line);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+.leaflet-control-layers-toggle, .leaflet-touch .leaflet-control-layers-toggle {
+  width: 42px; height: 42px; background-size: 22px;
+}
+.leaflet-control-layers:not(.leaflet-control-layers-expanded) { border-radius: 50%; overflow: hidden; }
+
+/* A click opens the list beside the buttons (to their left); the buttons stay, and a second
+   click or a click on the map closes it (app.js). */
+.leaflet-control-layers.leaflet-control-layers-expanded { padding: 0; border-radius: 50%; }
+.leaflet-control-layers-expanded .leaflet-control-layers-toggle { display: block; }
+/* Box and words side by side, so a long name wraps under its words, not under the box. */
+.leaflet-control-layers-list label > span { display: flex; align-items: flex-start; gap: 4px; }
+.leaflet-control-layers-selector { flex: none; }
+.leaflet-control-layers-expanded .leaflet-control-layers-list {
+  position: absolute; top: -1px; right: calc(100% + 8px);
+  padding: 10px 14px; white-space: nowrap;
+  background: inherit; color: inherit;
+  border: 1px solid var(--line); border-radius: 16px;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+}
+
+/* Desktop: bigger round buttons, a roomier list, and Follow me low enough to stay clear of
+   the open list. */
+@media (min-width: 961px) {
+  #theme-toggle { width: 52px; min-height: 52px; }
+  #theme-toggle::before, #theme-toggle[aria-pressed="true"]::before { font-size: 23px; }
+  .leaflet-control-layers-toggle, .leaflet-touch .leaflet-control-layers-toggle {
+    width: 50px; height: 50px; background-size: 26px;
+  }
+  .map-tools { top: 72px; }             /* under the 52px layers button */
+  .leaflet-control-layers-expanded .leaflet-control-layers-list { font-size: 14px; padding: 12px 16px; }
+  .leaflet-control-layers-expanded label { padding: 2px 0; }
+  #follow { margin-top: 74px; }         /* below the bottom of the open list */
+}
 .map-btn {
   min-height: 44px; /* big enough for a thumb */
   padding: 0 14px;
@@ -712,15 +764,8 @@ textarea:focus, input:focus, button:focus-visible {
   /* On the map: Follow me by the thumb, its readout across the top, the legend out of the way. */
   .map-tools { display: contents; }
   .map-tools > * { position: absolute; z-index: 1000; }
-  /* An icon under the layers button, narrow enough to sit beside the time slider card. The words
-     stay for screen readers (font-size 0 hides them only on screen). */
-  #theme-toggle {
-    top: 64px; right: 10px; width: 44px; min-height: 44px; padding: 0;
-    font-size: 0; display: grid; place-items: center;
-  }
-  #theme-toggle::before { content: "\263E"; font-size: 20px; line-height: 1;            /* moon */
-    transform: translateY(5px); }               /* the glyph sits high: this centres it */
-  #theme-toggle[aria-pressed="true"]::before { content: "\2600\FE0E"; font-size: 20px; transform: translateY(5px); } /* sun, not the emoji */
+  /* The moon/sun circle under the layers button, beside the time slider card. */
+  #theme-toggle { top: 64px; right: 10px; }
   #follow {
     right: 12px;
     bottom: 30px;                              /* clear of the map's credit line */
@@ -736,13 +781,7 @@ textarea:focus, input:focus, button:focus-visible {
   }
   #hour { min-height: 28px; margin: 1px 0 0; } /* still easy to grab with a thumb */
   #form-time { display: block; }
-  /* The layers button: the same 44px circle as the theme button under it. */
-  .leaflet-touch .leaflet-control-layers {
-    border: 1px solid var(--line);
-    box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
-  }
-  .leaflet-control-layers:not(.leaflet-control-layers-expanded) { border-radius: 50%; overflow: hidden; }
-  .leaflet-touch .leaflet-control-layers-toggle { width: 42px; height: 42px; background-size: 22px; }
+  /* The layers button is the same circle as everywhere (above); open, its list covers it. */
   #follow-status {
     z-index: 1001;                             /* over the time slider while following */
     top: 10px;
@@ -769,14 +808,23 @@ textarea:focus, input:focus, button:focus-visible {
   /* The layers menu, open: above everything on the map, and the two things that share its
      corner step aside (mobile.js sets "layers-open"). */
   .leaflet-top.leaflet-right { z-index: 1003; }
-  .leaflet-control-layers-expanded { font-size: 15px; }
-  .leaflet-control-layers-expanded label { padding: 5px 2px; }
-  body.layers-open #theme-toggle, body.layers-open #follow-status, body.layers-open #time-card { visibility: hidden; }
+  /* The open list: beside the two round buttons, small, and the time card makes room. */
+  .leaflet-control-layers-expanded .leaflet-control-layers-list {
+    font-size: 12px; padding: 6px 11px; white-space: normal; width: max-content; max-width: calc(100vw - 82px);
+  }
+  .leaflet-control-layers-expanded label { padding: 2px 0; }
+  body.layers-open #follow-status, body.layers-open #time-card { visibility: hidden; }
   .start-row .field-btn { min-height: 46px; font-size: 15px; }
   .field-note { font-size: 14px; }
   #map-legend.collapsed { padding: 2px 12px; border-radius: 22px; } /* a pill, like Follow me */
   #map-legend.collapsed .legend-row { display: none; }   /* errors (#message) still show */
   #map-legend:not(.collapsed) { z-index: 1001; }          /* open: over the Follow me button */
+  /* Open, it stays small: less of the map hidden behind it. */
+  #map-legend:not(.collapsed) { max-width: 236px; padding: 6px 10px 8px; font-size: 12px; line-height: 1.3; }
+  #map-legend:not(.collapsed) .legend-toggle { min-height: 30px; padding: 0; font-size: 13px; }
+  #map-legend:not(.collapsed) .legend-row { margin: 2px 0; }
+  #map-legend:not(.collapsed) .swatch { width: 10px; height: 10px; margin: 0 7px 0 4px; }
+  #map-legend:not(.collapsed) .line { width: 18px; margin-right: 7px; }
 }
 @media (max-width: 960px) and (prefers-reduced-motion: reduce) {
   #planner, #results { transition: none !important; }

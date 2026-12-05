@@ -150,6 +150,20 @@ applyTheme(savedTheme() ? savedTheme() === "dark" : deviceDark.matches);
 theme.onChange(() => basemap.redraw()); // light tiles as they are, dark ones recoloured
 
 const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
+// Opens on a click, not on hover; a second click on the button closes it (so does a click on
+// the map, Leaflet's own). Hover opened it whenever the mouse passed the corner.
+{
+  const box = layersControl.getContainer();
+  L.DomEvent.off(box, { mouseenter: layersControl._expandSafely, mouseleave: layersControl.collapse }, layersControl);
+  box.addEventListener("click", (event) => {
+    const open = box.classList.contains("leaflet-control-layers-expanded");
+    if (open && event.target.closest(".leaflet-control-layers-toggle")) {
+      event.preventDefault();
+      event.stopPropagation(); // before Leaflet's own handler on the button opens it again
+      layersControl.collapse();
+    }
+  }, true);
+}
 
 // Tell Leaflet when the map box changes size without the window resizing (the warning bar
 // under the map, the phone layout). Otherwise the heat layer stays at the old size, cut off.

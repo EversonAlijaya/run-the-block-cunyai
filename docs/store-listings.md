@@ -37,6 +37,8 @@ violent-crime complaints. Ask for a loop from any landmark, park or address, at 
 from 1 to 13 km, now, tonight or at a set time. Every route comes with the plain shortest loop
 of the same length, so you can see the trade-off: injury crashes passed, crime reports,
 streetlight complaints, distance, minutes and main streets, plus the loop's path and map links.
+In Claude and ChatGPT the answer comes with an interactive map: both loops side by side, with
+buttons to change the distance or switch to after dark without typing again.
 You can also ask which streets near a place have the most crashes that hurt people on foot or
 on a bike. Run the Block never calls a route "safe": it reports fewer reported crashes and is
 clear about what the data can't see. Built by team The winners at BMCC for the 2nd CUNY AI
@@ -90,6 +92,8 @@ Who: anyone on a paid Claude plan (Luigui has one). An automated scan lists the 
 8. Data handling: our own API on public NYC Open Data; no personal health data; no sponsored
    content.
 9. Test & launch: "No account needed. Add the connector and ask: Plan a 5 km loop from BMCC."
+   Allowed link URIs (the in-chat map's buttons open these without an extra prompt):
+   `https://map-production-fa049268.up.railway.app` and `https://www.google.com`.
 10. Compliance: read and accept the seven acknowledgments yourself, then submit.
 
 Escalations: mcp-review@anthropic.com.

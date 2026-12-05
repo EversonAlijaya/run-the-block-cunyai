@@ -10,6 +10,11 @@ Two read-only tools, on the same planner and data as the app:
     crash_hotspots_near  the streets near a place with the most crashes that hurt someone on
                          foot or on a bike, with violent-crime reports where they are loaded
 
+Both come with an in-chat map (an MCP App, the open standard Claude and ChatGPT render): the
+chat shows rtb/static/chat_map.html next to the answer and hands it the tool's result, so the
+person sees the two loops or the hotspots on a map, and can re-plan the distance or switch to
+after dark from the map itself. Chatbots without MCP Apps still get the same numbers as text.
+
 No AI calls happen here: the person's own chatbot reads their request and writes the answer,
 so using the connector costs the team nothing in AI credits (rules-only explanation). The
 planner's work (database reads, routing) runs at most RTB_MCP_MAX_CONCURRENT calls at a time
@@ -26,6 +31,7 @@ import re
 import threading
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
+from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlencode
 
@@ -33,6 +39,7 @@ import numpy as np
 import requests
 import shapely
 from mcp.server import MCPServer
+from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import Icon, ToolAnnotations
@@ -46,8 +53,16 @@ MAP_URL = os.getenv("RTB_MAP_URL", "https://map-production-fa049268.up.railway.a
 PUBLIC_URL = os.getenv("RTB_PUBLIC_URL", "https://route-api-production-7862de6f.up.railway.app")
 MAX_CONCURRENT = int(os.getenv("RTB_MCP_MAX_CONCURRENT", "2"))
 WAIT_S = 25           # how long a call waits for a free slot before saying the planner is busy
-ROUTE_POINTS = 40     # points of the loop returned, enough for a chatbot to draw it
+ROUTE_POINTS = 150    # at most this many points per loop: every turn, within a few meters
+SIMPLIFY_DEG = 0.00004  # about 4 m: drops points along straight blocks, keeps every corner
 MAPS_WAYPOINTS = 3    # Google Maps URLs: at most 3 waypoints on phone browsers, 9 elsewhere
+
+# The in-chat map. Hosts may cache the page by its address, so a changed page gets a new
+# version in its name. Its only outside requests are OpenStreetMap's tiles (as on the map site).
+MAP_UI = "ui://run-the-block/map-v1.html"
+STATIC = Path(__file__).parent / "static"
+LEAFLET = STATIC / "vendor" / "leaflet-1.9.4"
+TILE_DOMAINS = ["https://tile.openstreetmap.org"]
 
 DATA_LIMITS = (
     "Counts are police-reported crashes that hurt or killed a pedestrian or cyclist, 311 "
@@ -68,19 +83,13 @@ shortest loop of the same length. A CUNY AI Innovation Challenge project (BMCC).
 - Never call a route or street "safe" or "dangerous". Say "fewer reported crashes", and give
   the data_limits caveat once.
 - Share open_in_run_the_block for the full map. google_maps_approx only approximates the loop
-  (Google picks its own streets between a few points); route_points is the exact loop.
+  (Google picks its own streets between a few points); route_points follows the loop's streets.
+- Where the chat shows the Run the Block map with the result, it already shows both loops and
+  the counts: answer in a few sentences instead of repeating every number.
 - New York City only (all five boroughs where streets are loaded).
 """
 
-mcp = MCPServer(
-    "Run the Block",
-    title="Run the Block: lower-crash-risk running loops in NYC",
-    instructions=INSTRUCTIONS,
-    website_url=MAP_URL,
-    icons=[Icon(src=f"{PUBLIC_URL}/icon.png", mime_type="image/png", sizes=["512x512"])],
-    version="1.0.0",
-)
-
+apps = Apps()  # the MCP Apps extension: tools that come with the in-chat map
 _slots = threading.BoundedSemaphore(MAX_CONCURRENT)
 _READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True,
                              open_world_hint=False)
@@ -114,7 +123,8 @@ class LoopPlan(TypedDict):
     counted: list[str]                  # the layers that shaped the route: crash, lighting, crime
     open_in_run_the_block: str
     google_maps_approx: str
-    route_points: list[list[float]]     # [lat, lon] along the loop
+    route_points: list[list[float]]     # [lat, lon] along the loop, every turn within ~4 m
+    shortest_route_points: list[list[float]]  # [lat, lon] along the plain shortest loop
     warnings: list[str]
     data_limits: str
 
@@ -123,6 +133,8 @@ class StreetCounts(TypedDict):
     street: str
     injury_crashes: int
     people_hurt: int
+    lat: float                          # the street's block with the most injury crashes
+    lon: float
     violent_crime_reports: NotRequired[int]
 
 
@@ -181,14 +193,6 @@ def _when(time: str | None, after_dark: bool | None) -> tuple[datetime, str]:
     return now, mode
 
 
-def _thin(points: list, n: int) -> list:
-    """About n points spread along the loop, keeping the first and the last."""
-    if len(points) <= n:
-        return points
-    keep = np.unique(np.linspace(0, len(points) - 1, n).round().astype(int))
-    return [points[i] for i in keep]
-
-
 def _google_maps(points: list) -> str:
     """Walking directions around the loop through a few of its points (Google Maps URLs)."""
     start = f"{points[0][0]:.6f},{points[0][1]:.6f}"
@@ -197,6 +201,26 @@ def _google_maps(points: list) -> str:
         "api": 1, "origin": start, "destination": start, "travelmode": "walking",
         "waypoints": "|".join(f"{lat:.6f},{lon:.6f}" for lat, lon in quarter),
     })
+
+
+def _points(coordinates: list) -> list[list[float]]:
+    """The loop as [lat, lon] points that follow its streets (to within about 4 m), for the
+    in-chat map and for chatbots that draw it. Evenly spaced points would cut corners through
+    blocks; simplifying keeps every turn and drops the points along straight blocks."""
+    if len(coordinates) < 3:
+        return [[round(float(lat), 6), round(float(lon), 6)] for lat, lon in coordinates]
+    line = shapely.LineString([(float(lon), float(lat)) for lat, lon in coordinates])
+    tolerance = SIMPLIFY_DEG
+    simple = line.simplify(tolerance, preserve_topology=False)
+    while len(simple.coords) > ROUTE_POINTS:  # a very long or twisty loop: loosen a little
+        tolerance *= 1.6
+        simple = line.simplify(tolerance, preserve_topology=False)
+    return [[round(lat, 6), round(lon, 6)] for lon, lat in simple.coords]
+
+
+def _map_link(lat: float, lon: float, zoom: int) -> str:
+    """The map site, opened on this spot (frontend/app.js reads lat, lng and z)."""
+    return f"{MAP_URL}?{urlencode({'lat': round(lat, 5), 'lng': round(lon, 5), 'z': zoom})}"
 
 
 def _loop(r: dict) -> Loop:
@@ -213,7 +237,8 @@ def _loop(r: dict) -> Loop:
     }
 
 
-@mcp.tool(title="Plan a lower-crash-risk running loop in NYC", annotations=_READ_ONLY)
+@apps.tool(resource_uri=MAP_UI, title="Plan a lower-crash-risk running loop in NYC",
+           annotations=_READ_ONLY)
 def plan_running_loop(
     start: Annotated[str, Field(min_length=2, max_length=200, description=(
         "Where the loop starts and ends, in New York City: a landmark, park or street address, "
@@ -253,15 +278,17 @@ def plan_running_loop(
         "fewer_injury_crashes_than_shortest": max(0, int(short["crashes_passed"] - ours["crashes_passed"])),
         "summary": str(result["explanation"]),
         "counted": [str(c) for c in ours["risk"]["counted"]],
-        "open_in_run_the_block": MAP_URL,
+        "open_in_run_the_block": _map_link(lat, lon, 15),
         "google_maps_approx": _google_maps(ours["coordinates"]),
-        "route_points": [[float(lat), float(lon)] for lat, lon in _thin(ours["coordinates"], ROUTE_POINTS)],
+        "route_points": _points(ours["coordinates"]),
+        "shortest_route_points": _points(short["coordinates"]),
         "warnings": [str(w) for w in result["warnings"]],
         "data_limits": DATA_LIMITS,
     }
 
 
-@mcp.tool(title="Streets near an NYC place with the most reported injury crashes", annotations=_READ_ONLY)
+@apps.tool(resource_uri=MAP_UI, title="Streets near an NYC place with the most reported injury crashes",
+           annotations=_READ_ONLY)
 def crash_hotspots_near(
     place: Annotated[str, Field(min_length=2, max_length=200, description=(
         "A New York City landmark, park or street address, e.g. 'Union Square'."))],
@@ -282,9 +309,12 @@ def crash_hotspots_near(
     seg = model.segments
     # Each block's midpoint (by share of its length: on blocks this short, degrees are fine).
     mid = shapely.line_interpolate_point(np.asarray(seg.geometry.values), 0.5, normalized=True)
-    dx = (shapely.get_x(mid) - lon) * 111_320 * math.cos(math.radians(lat))
-    dy = (shapely.get_y(mid) - lat) * 110_540
-    near = seg.index[np.hypot(dx, dy) <= radius_m]
+    mid_lon, mid_lat = shapely.get_x(mid), shapely.get_y(mid)
+    dx = (mid_lon - lon) * 111_320 * math.cos(math.radians(lat))
+    dy = (mid_lat - lat) * 110_540
+    inside = np.hypot(dx, dy) <= radius_m
+    near = seg.index[inside]
+    mid_lat, mid_lon = mid_lat[inside], mid_lon[inside]
     if len(near) == 0:
         raise ToolError(f"No loaded streets within {radius_m} m of {name}.")
 
@@ -298,7 +328,7 @@ def crash_hotspots_near(
     has_crime = bool(getattr(model, "has_crime", False))
     if has_crime:
         rows["violent_crime_reports"] = model.crime_reports.reindex(near).fillna(0).to_numpy()
-    table = {}
+    table, spot = {}, {}  # spot: the street's block with the most injury crashes, for the map
     for i, street in enumerate(rows["street"]):
         street = str(street).strip()
         if not street or street.lower() in ("path", "unnamed street", "sidewalk", "none", "nan"):
@@ -306,8 +336,12 @@ def crash_hotspots_near(
         entry = table.setdefault(street, {k: 0.0 for k in rows if k != "street"})
         for k in entry:
             entry[k] += float(rows[k][i])
+        crashes = float(rows["injury_crashes"][i])
+        if street not in spot or crashes > spot[street][0]:
+            spot[street] = (crashes, round(float(mid_lat[i]), 6), round(float(mid_lon[i]), 6))
     ranked = sorted(table.items(), key=lambda kv: (-kv[1]["injury_crashes"], -kv[1]["people_hurt"]))
-    streets = [{"street": street, **{k: int(round(v)) for k, v in counts.items()}}
+    streets = [{"street": street, **{k: int(round(v)) for k, v in counts.items()},
+                "lat": spot[street][1], "lon": spot[street][2]}
                for street, counts in ranked[:top] if counts["injury_crashes"] > 0]
     return {
         "place": {"name": name, "lat": round(lat, 6), "lon": round(lon, 6)},
@@ -315,9 +349,36 @@ def crash_hotspots_near(
         "period": planner._period(model.history_months),
         "injury_crashes_within_radius": int(model.injury_crashes.reindex(near).fillna(0).sum()),
         "streets": streets,
-        "open_in_run_the_block": MAP_URL,
+        "open_in_run_the_block": _map_link(lat, lon, 16),
         "data_limits": DATA_LIMITS,
     }
+
+
+def map_page() -> str:
+    """The in-chat map as one self-contained page: Leaflet pasted in, so hosts load no scripts
+    from anywhere else."""
+    page = (STATIC / "chat_map.html").read_text(encoding="utf-8")
+    page = page.replace("/*__LEAFLET_CSS__*/", (LEAFLET / "leaflet.css").read_text(encoding="utf-8"))
+    return page.replace("/*__LEAFLET_JS__*/", (LEAFLET / "leaflet.js").read_text(encoding="utf-8"))
+
+
+apps.add_html_resource(
+    MAP_UI, map_page(), name="run_the_block_map", title="Run the Block map",
+    description="Our loop next to the plain shortest loop, or the crash hotspots near a place, "
+                "on an OpenStreetMap map, with the counts.",
+    csp=ResourceCsp(resource_domains=TILE_DOMAINS),  # map tiles; no other outside requests
+    prefers_border=True,
+)
+
+mcp = MCPServer(
+    "Run the Block",
+    title="Run the Block: lower-crash-risk running loops in NYC",
+    instructions=INSTRUCTIONS,
+    website_url=MAP_URL,
+    icons=[Icon(src=f"{PUBLIC_URL}/icon.png", mime_type="image/png", sizes=["512x512"])],
+    version="1.1.0",
+    extensions=[apps],
+)
 
 
 def http_app():

@@ -1,0 +1,661 @@
+<!doctype html>
+<!--
+  Run the Block's in-chat map (an MCP App). Claude, ChatGPT and other MCP Apps hosts show this
+  page in a sandboxed frame next to the answer when the chatbot calls plan_running_loop or
+  crash_hotspots_near (rtb/mcp_server.py), and send it the tool's result to draw.
+
+  It talks to the host with JSON-RPC over postMessage (the MCP Apps bridge, protocol
+  2026-01-26): ui/initialize, then the host sends ui/notifications/tool-input and
+  ui/notifications/tool-result. Where the host allows it, the distance and day / after-dark
+  buttons re-plan the loop through tools/call, without a new chat message.
+
+  Leaflet is pasted in by rtb/mcp_server.py from rtb/static/vendor/ (the two markers below), so
+  the only outside requests are OpenStreetMap's map tiles, the one domain the server declares.
+  Colours match the map site (frontend/style.css).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Run the Block</title>
+<style>/*__LEAFLET_CSS__*/</style>
+<style>
+:root {
+  color-scheme: light;
+  --route: #0B7A55;
+  --shortest: #495057;
+  --crash: #E8590C;
+  --night: #364FC7;
+  --bg: var(--color-background-primary, #ffffff);
+  --bg2: var(--color-background-secondary, #f4f6f8);
+  --ink: var(--color-text-primary, #1d2329);
+  --muted: var(--color-text-secondary, #5f6b76);
+  --line: var(--color-border-tertiary, #e3e7eb);
+  --good-bg: #eef7f3;
+  --good-line: #cfe8dd;
+  --map-bg: #e8e6e1;
+  --basemap-filter: none;
+  --font: var(--font-sans, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+  --radius: var(--border-radius-md, 10px);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --route: #20C08A;
+  --shortest: #adb5bd;
+  --night: #748FFC;
+  --bg: var(--color-background-primary, #161c21);
+  --bg2: var(--color-background-secondary, #0f1418);
+  --ink: var(--color-text-primary, #e6eaee);
+  --muted: var(--color-text-secondary, #9aa5af);
+  --line: var(--color-border-tertiary, #2a333b);
+  --good-bg: #10241c;
+  --good-line: #1f4636;
+  --map-bg: #1a1f24;
+  --basemap-filter: grayscale(100%) invert(100%) brightness(0.9) contrast(0.85);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: transparent; }
+body { font: 14px/1.45 var(--font); color: var(--ink); }
+button { font: inherit; color: inherit; }
+.card { background: var(--bg); display: flex; flex-direction: column; }
+:root.fill, :root.fill body, :root.fill .card { height: 100%; }
+
+.top { display: flex; align-items: center; gap: 10px; padding: 12px 14px 10px; }
+.logo { width: 30px; height: 30px; flex: none; border-radius: 7px; }
+.titles { min-width: 0; flex: 1; }
+.eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.title { font-weight: 650; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.actions { display: flex; gap: 6px; flex: none; }
+.btn { border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 6px 10px;
+       font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--bg2); }
+.btn.primary { background: var(--route); border-color: var(--route); color: #fff; }
+:root[data-theme="dark"] .btn.primary { color: #08140f; }
+.btn.icon { padding: 6px 8px; line-height: 0; }
+.btn svg { width: 16px; height: 16px; }
+
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 0 14px 10px; }
+.stat { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px 10px; min-width: 0; }
+.stat.good { background: var(--good-bg); border-color: var(--good-line); }
+.stat .n { font-size: 26px; font-weight: 750; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.stat.good .n { color: var(--route); }
+.stat .l { font-size: 12px; color: var(--muted); }
+.via { padding: 0 14px 10px; font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.via b { color: var(--ink); font-weight: 600; }
+
+.mapwrap { position: relative; height: 340px; flex: none; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+:root.fill .mapwrap { flex: 1; height: auto; min-height: 220px; }
+#map { position: absolute; inset: 0; background: var(--map-bg); }
+.leaflet-container { font: 12px/1.4 var(--font); background: var(--map-bg); }
+.basemap .leaflet-tile { filter: var(--basemap-filter); }
+.leaflet-control-attribution { font-size: 10px; }
+:root[data-theme="dark"] .leaflet-control-attribution { background: rgba(22,28,33,.8); color: #9aa5af; }
+:root[data-theme="dark"] .leaflet-control-attribution a { color: #cfd6dc; }
+:root[data-theme="dark"] .leaflet-bar a { background: #161c21; color: #e6eaee; border-color: #2a333b; }
+.leaflet-tooltip { font: 12px/1.35 var(--font); }
+
+.legend { position: absolute; left: 10px; top: 10px; z-index: 500; display: flex; flex-direction: column; gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--line); border-radius: 999px;
+        background: var(--bg); padding: 4px 10px 4px 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+        box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+.chip.off { opacity: .45; }
+.swatch { width: 18px; height: 0; border-top: 4px solid var(--route); border-radius: 2px; }
+.swatch.dash { border-top: 3px dashed var(--shortest); }
+.swatch.dot { width: 10px; height: 10px; border: 0; border-radius: 50%; background: var(--crash); }
+
+.overlay { position: absolute; inset: 0; z-index: 900; display: flex; align-items: center; justify-content: center;
+           gap: 10px; padding: 20px; text-align: center; background: color-mix(in srgb, var(--bg) 70%, transparent);
+           font-weight: 600; }
+.overlay[hidden] { display: none; }
+.overlay.error { color: #c92a2a; }
+:root[data-theme="dark"] .overlay.error { color: #ff8787; }
+.spin { width: 18px; height: 18px; border-radius: 50%; border: 3px solid var(--line); border-top-color: var(--route);
+        animation: spin .8s linear infinite; flex: none; }
+.overlay.error .spin { display: none; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
+
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 14px 0; }
+.controls[hidden] { display: none; }
+.group { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.group button { border: 0; background: transparent; padding: 5px 10px; font-size: 13px; font-weight: 600; cursor: pointer; }
+.group button + button { border-left: 1px solid var(--line); }
+.group button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
+.group button:disabled { cursor: progress; }
+.label { font-size: 12px; color: var(--muted); }
+
+.streets { list-style: none; margin: 0; padding: 8px 14px 0; display: grid; gap: 2px; }
+.streets li { display: grid; grid-template-columns: 18px minmax(0, 1fr) 90px 34px; align-items: center; gap: 8px;
+              padding: 4px 6px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.streets li:hover, .streets li.on { background: var(--bg2); }
+.streets .rank { color: var(--muted); font-variant-numeric: tabular-nums; }
+.streets .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.streets .bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.streets .bar i { display: block; height: 100%; background: var(--crash); }
+.streets .count { text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.foot { padding: 10px 14px 12px; font-size: 11.5px; color: var(--muted); display: flex; gap: 10px; align-items: baseline; }
+.foot span { flex: 1; }
+.foot a { color: var(--muted); }
+.note { margin: 0 14px; padding: 6px 10px; border-left: 3px solid #f0a020; background: var(--bg2); font-size: 12.5px; }
+
+@media (max-width: 460px) {
+  .stats { grid-template-columns: 1fr 1fr; }
+  .stat.wide { grid-column: 1 / -1; }
+  .stat .n { font-size: 22px; }
+  .mapwrap { height: 290px; }
+  .btn .txt { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <header class="top">
+    <svg class="logo" viewBox="0 0 512 512" aria-hidden="true">
+      <rect width="512" height="512" rx="112" fill="#141A1F"/>
+      <path d="M128 40V472M256 40V472M384 40V472M40 128H472M40 256H472M40 384H472" stroke="#222B33" stroke-width="12"/>
+      <rect x="128" y="128" width="256" height="256" fill="none" stroke="#7A8590" stroke-width="14" stroke-dasharray="24 20"/>
+      <circle cx="384" cy="128" r="40" fill="#E8590C"/>
+      <path d="M128 384V128H256V256H384V384Z" fill="none" stroke="#20C997" stroke-width="32" stroke-linejoin="round" stroke-linecap="round"/>
+      <circle cx="128" cy="384" r="34" fill="#fff"/><circle cx="128" cy="384" r="15" fill="#141A1F"/>
+    </svg>
+    <div class="titles">
+      <div class="eyebrow">Run the Block</div>
+      <div class="title" id="title"></div>
+    </div>
+    <div class="actions">
+      <button class="btn icon" id="expand" type="button" hidden>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+      </button>
+      <button class="btn primary" id="open" type="button" hidden><span class="txt" id="open-txt"></span> ↗</button>
+    </div>
+  </header>
+  <div class="stats" id="stats"></div>
+  <div class="via" id="via" hidden></div>
+  <div class="mapwrap">
+    <div id="map"></div>
+    <div class="legend" id="legend"></div>
+    <div class="overlay" id="overlay"><div class="spin"></div><div id="overlay-text"></div></div>
+  </div>
+  <div class="controls" id="controls" hidden>
+    <span class="group" id="km-group"></span>
+    <span class="group" id="mode-group"></span>
+  </div>
+  <ul class="streets" id="streets" hidden></ul>
+  <p class="note" id="note" hidden></p>
+  <div class="foot"><span id="limits"></span><a href="#" id="gmaps" hidden></a></div>
+</div>
+<script>/*__LEAFLET_JS__*/</script>
+<script>
+"use strict";
+(function () {
+  // ---------- Words (English, and Spanish when the chatbot is set to Spanish) ----------
+  const WORDS = {
+    en: {
+      planning: (km, place) => `Planning a ${km} km loop from ${place}…`,
+      planningShort: "Planning a loop…",
+      looking: (place) => `Looking for crash hotspots near ${place}…`,
+      loopFrom: (place) => `Loop from ${place}`,
+      hotspotsNear: (place) => `Crash hotspots near ${place}`,
+      ours: "injury crashes on this loop",
+      shortest: "on the shortest loop",
+      fewer: (p) => `${p}% fewer`,
+      same: "Same as shortest",
+      noCrashes: "No reported injury crashes on either loop",
+      kmMin: (km, min) => `${km} km · about ${min} min`,
+      dark: "after dark", day: "daylight",
+      via: "Via",
+      ourLoop: "Our loop", shortestLoop: "Shortest loop", hotspots: "Crash hotspots",
+      openMap: "Open full map", directions: "Google Maps (approx.)",
+      dayBtn: "Day", darkBtn: "After dark",
+      withinRadius: (m) => `injury crashes within ${m} m`,
+      streetsListed: "streets listed", worst: "most on one street",
+      crashes: "injury crashes", hurt: "people hurt", crime: "violent-crime reports",
+      start: "Start",
+      limits: "Police-reported crashes, NYC Open Data (about two years). Fewer reported crashes isn't the same as safe.",
+      replanning: "Re-planning…",
+      cancelled: "The request was cancelled.",
+      failed: "Couldn't load the map data.",
+      noStreets: "No injury crashes reported within this distance.",
+      expand: "Full screen", shrink: "Back to chat",
+    },
+    es: {
+      planning: (km, place) => `Planeando un circuito de ${km} km desde ${place}…`,
+      planningShort: "Planeando un circuito…",
+      looking: (place) => `Buscando puntos con más choques cerca de ${place}…`,
+      loopFrom: (place) => `Circuito desde ${place}`,
+      hotspotsNear: (place) => `Choques con heridos cerca de ${place}`,
+      ours: "choques con heridos en este circuito",
+      shortest: "en el circuito más corto",
+      fewer: (p) => `${p}% menos`,
+      same: "Igual que el más corto",
+      noCrashes: "Ningún choque con heridos reportado en ninguno",
+      kmMin: (km, min) => `${km} km · unos ${min} min`,
+      dark: "de noche", day: "de día",
+      via: "Por",
+      ourLoop: "Nuestro circuito", shortestLoop: "El más corto", hotspots: "Puntos con más choques",
+      openMap: "Abrir el mapa", directions: "Google Maps (aprox.)",
+      dayBtn: "Día", darkBtn: "Noche",
+      withinRadius: (m) => `choques con heridos a menos de ${m} m`,
+      streetsListed: "calles en la lista", worst: "en una sola calle",
+      crashes: "choques con heridos", hurt: "personas heridas", crime: "denuncias de delitos violentos",
+      start: "Salida",
+      limits: "Choques reportados a la policía, NYC Open Data (unos dos años). Menos choques reportados no significa seguro.",
+      replanning: "Planeando de nuevo…",
+      cancelled: "Se canceló la solicitud.",
+      failed: "No se pudieron cargar los datos del mapa.",
+      noStreets: "No hay choques con heridos reportados a esta distancia.",
+      expand: "Pantalla completa", shrink: "Volver al chat",
+    },
+  };
+  let T = WORDS.en;
+  let locale = "en-US";
+  const $ = (id) => document.getElementById(id);
+  const fmt = (n, digits = 0) => Number(n).toLocaleString(locale, { maximumFractionDigits: digits, minimumFractionDigits: digits });
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+  function setLanguage(tag) {
+    locale = tag || navigator.language || "en-US";
+    T = /^es\b/i.test(locale) ? WORDS.es : WORDS.en;
+    document.documentElement.lang = T === WORDS.es ? "es" : "en";
+    $("limits").textContent = T.limits;
+    $("open-txt").textContent = T.openMap;
+    $("gmaps").textContent = T.directions;
+  }
+
+  // ---------- The MCP Apps bridge: JSON-RPC 2.0 over postMessage ----------
+  const pending = new Map();
+  let nextId = 1;
+  const host = { caps: {}, ctx: {} };
+
+  function post(msg) { window.parent.postMessage(msg, "*"); }
+  function request(method, params, timeoutMs = 15000) {
+    const id = nextId++;
+    post({ jsonrpc: "2.0", id, method, params });
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { pending.delete(id); reject(new Error(`${method} timed out`)); }, timeoutMs);
+      pending.set(id, { resolve, reject, timer });
+    });
+  }
+  function notify(method, params) { post({ jsonrpc: "2.0", method, params }); }
+
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.method === undefined && msg.id !== undefined) {  // a reply to one of our requests
+      const waiting = pending.get(msg.id);
+      if (!waiting) return;
+      pending.delete(msg.id);
+      clearTimeout(waiting.timer);
+      if (msg.error) waiting.reject(new Error(msg.error.message || "Request failed"));
+      else waiting.resolve(msg.result || {});
+      return;
+    }
+    const params = msg.params || {};
+    if (msg.id !== undefined) {  // a request from the host: always answer
+      if (msg.method === "ui/resource-teardown" || msg.method === "ping") post({ jsonrpc: "2.0", id: msg.id, result: {} });
+      else post({ jsonrpc: "2.0", id: msg.id, error: { code: -32601, message: "Method not found" } });
+      return;
+    }
+    if (msg.method === "ui/notifications/tool-input") onToolInput(params.arguments || {});
+    else if (msg.method === "ui/notifications/tool-input-partial") onToolInput(params.arguments || {}, true);
+    else if (msg.method === "ui/notifications/tool-result") onToolResult(params);
+    else if (msg.method === "ui/notifications/tool-cancelled") showOverlay(T.cancelled, true);
+    else if (msg.method === "ui/notifications/host-context-changed") applyContext(params);
+  });
+
+  function openLink(url) {
+    if (!url) return;
+    request("ui/open-link", { url }).catch(() => { try { window.open(url, "_blank", "noopener"); } catch (e) { /* blocked */ } });
+  }
+  // Links inside the frame (map credits, Google Maps) go through the host, which opens a tab.
+  document.addEventListener("click", (event) => {
+    const a = event.target.closest && event.target.closest("a[href]");
+    if (!a) return;
+    const href = a.getAttribute("href");
+    if (href === "#") { event.preventDefault(); return; }
+    if (/^https?:/i.test(href)) { event.preventDefault(); openLink(href); }
+  });
+
+  // ---------- Theme, size and display mode from the host ----------
+  function applyContext(ctx) {
+    Object.assign(host.ctx, ctx);
+    if (ctx.locale) setLanguage(ctx.locale);
+    if (ctx.theme) {
+      const dark = ctx.theme === "dark";
+      if ((document.documentElement.dataset.theme === "dark") !== dark) {
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        redraw();
+      }
+    }
+    const vars = ctx.styles && ctx.styles.variables;
+    if (vars) for (const [key, value] of Object.entries(vars)) if (value) document.documentElement.style.setProperty(key, value);
+    const fonts = ctx.styles && ctx.styles.css && ctx.styles.css.fonts;
+    if (fonts && !$("host-fonts")) {
+      const style = document.createElement("style");
+      style.id = "host-fonts";
+      style.textContent = fonts;
+      document.head.appendChild(style);
+    }
+    const dims = host.ctx.containerDimensions || {};
+    const fullscreen = host.ctx.displayMode === "fullscreen";
+    document.documentElement.classList.toggle("fill", fullscreen || "height" in dims);
+    const modes = host.ctx.availableDisplayModes || [];
+    const expand = $("expand");
+    expand.hidden = !modes.includes("fullscreen");
+    expand.title = fullscreen ? T.shrink : T.expand;
+    expand.setAttribute("aria-label", expand.title);
+    if (map) {
+      if (fullscreen) map.scrollWheelZoom.enable(); else map.scrollWheelZoom.disable();
+      setTimeout(() => map.invalidateSize(), 50);
+    }
+    const inset = host.ctx.safeAreaInsets;
+    if (inset && fullscreen) document.body.style.padding = `${inset.top}px ${inset.right}px ${inset.bottom}px ${inset.left}px`;
+    else document.body.style.padding = "";
+  }
+
+  $("expand").addEventListener("click", () => {
+    const want = host.ctx.displayMode === "fullscreen" ? "inline" : "fullscreen";
+    request("ui/request-display-mode", { mode: want })
+      .then((r) => applyContext({ displayMode: r.mode || want }))
+      .catch(() => {});
+  });
+
+  let lastSize = "";
+  function reportSize() {
+    const height = Math.ceil($("card").getBoundingClientRect().height);
+    const width = Math.ceil(document.documentElement.clientWidth);
+    const key = `${width}x${height}`;
+    if (key === lastSize || !height) return;
+    lastSize = key;
+    notify("ui/notifications/size-changed", { width, height });
+  }
+  new ResizeObserver(reportSize).observe($("card"));
+
+  // ---------- The map ----------
+  const NYC = [40.7306, -73.9866];
+  let map = null;
+  let layers = [];
+  let current = null;   // { kind: "loop" | "hotspots", data }
+  let args = {};        // the tool's arguments, reused when re-planning from the buttons
+  const hidden = new Set();
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+  function ensureMap() {
+    if (map || typeof L === "undefined") return map;
+    const touch = !!(host.ctx.deviceCapabilities && host.ctx.deviceCapabilities.touch);
+    map = L.map("map", {
+      zoomControl: false, scrollWheelZoom: host.ctx.displayMode === "fullscreen",
+      zoomSnap: 0.25,  // fit each loop snugly, not a whole zoom level too far out
+      dragging: !touch || host.ctx.displayMode === "fullscreen",
+      attributionControl: true,
+    }).setView(NYC, 12);
+    map.attributionControl.setPrefix('<a href="https://leafletjs.com">Leaflet</a>');
+    L.control.zoom({ position: "topright" }).addTo(map);  // the legend has the top left
+    L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, className: "basemap",
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · ' +
+                   'Data: <a href="https://opendata.cityofnewyork.us/">NYC Open Data</a>',
+    }).addTo(map);
+    return map;
+  }
+
+  function showOverlay(text, isError) {
+    $("overlay-text").textContent = text;
+    $("overlay").classList.toggle("error", !!isError);
+    $("overlay").hidden = false;
+  }
+  function hideOverlay() { $("overlay").hidden = true; }
+
+  function clearLayers() { layers.forEach((l) => l.remove()); layers = []; }
+  function add(layer, key) { layer._rtbKey = key; if (!hidden.has(key)) layer.addTo(map); layers.push(layer); return layer; }
+
+  function legend(items) {
+    $("legend").innerHTML = items.map(([key, label, swatch]) =>
+      `<button type="button" class="chip${hidden.has(key) ? " off" : ""}" data-key="${key}" aria-pressed="${!hidden.has(key)}">` +
+      `<span class="swatch ${swatch}"></span>${esc(label)}</button>`).join("");
+  }
+  $("legend").addEventListener("click", (event) => {
+    const chip = event.target.closest(".chip");
+    if (!chip) return;
+    const key = chip.dataset.key;
+    if (hidden.has(key)) hidden.delete(key); else hidden.add(key);
+    layers.filter((l) => l._rtbKey === key).forEach((l) => (hidden.has(key) ? l.remove() : l.addTo(map)));
+    chip.classList.toggle("off", hidden.has(key));
+    chip.setAttribute("aria-pressed", String(!hidden.has(key)));
+  });
+
+  // ---------- Tool input and results ----------
+  function onToolInput(input, partial) {
+    if (!partial) args = { ...input };
+    if (current) return;
+    if (input.place) $("title").textContent = T.looking(input.place);
+    else if (input.start) $("title").textContent = T.planning(fmt(input.distance_km || 5, 1).replace(/[.,]0$/, ""), input.start);
+    showOverlay(input.place ? T.looking(input.place) : T.planningShort);
+  }
+
+  function dataFrom(result) {
+    if (!result) return null;
+    if (result.structuredContent) return result.structuredContent;
+    const text = (result.content || []).find((c) => c.type === "text");
+    if (text) { try { return JSON.parse(text.text); } catch (e) { return null; } }
+    return null;
+  }
+
+  function onToolResult(result) {
+    const data = dataFrom(result);
+    if (result.isError || !data) {
+      const text = (result.content || []).find((c) => c.type === "text");
+      showOverlay(text && result.isError ? text.text : T.failed, true);
+      return;
+    }
+    render(data);
+  }
+
+  function render(data) {
+    ensureMap();
+    if (data.our_loop) current = { kind: "loop", data };
+    else if (data.streets) current = { kind: "hotspots", data };
+    else { showOverlay(T.failed, true); return; }
+    hideOverlay();
+    redraw(true);
+  }
+
+  function redraw(fit) {
+    if (!current || !map) return;
+    clearLayers();
+    if (current.kind === "loop") drawLoop(current.data, fit);
+    else drawHotspots(current.data, fit);
+    requestAnimationFrame(reportSize);
+  }
+
+  function mapLink(d, zoom) {
+    const base = d.open_in_run_the_block || "";
+    if (!base || base.includes("?")) return base;
+    return `${base}?lat=${d.start ? d.start.lat : d.place.lat}&lng=${d.start ? d.start.lon : d.place.lon}&z=${zoom}`;
+  }
+
+  function drawLoop(d, fit) {
+    const ours = d.our_loop, short = d.shortest_loop;
+    $("title").textContent = T.loopFrom(args.start || d.start.name);
+    const fewer = short.injury_crashes_passed - ours.injury_crashes_passed;
+    const pct = short.injury_crashes_passed > 0 ? Math.round((100 * fewer) / short.injury_crashes_passed) : 0;
+    const third = short.injury_crashes_passed === 0 && ours.injury_crashes_passed === 0 ? T.noCrashes
+      : fewer > 0 ? T.fewer(pct) : T.same;
+    $("stats").innerHTML =
+      `<div class="stat good"><div class="n">${fmt(ours.injury_crashes_passed)}</div><div class="l">${esc(T.ours)}</div></div>` +
+      `<div class="stat"><div class="n">${fmt(short.injury_crashes_passed)}</div><div class="l">${esc(T.shortest)}</div></div>` +
+      `<div class="stat wide"><div class="n" style="font-size:20px">${esc(third)}</div>` +
+      `<div class="l">${esc(T.kmMin(fmt(ours.km, 1), fmt(ours.minutes_at_6_min_per_km)))} · ${esc(d.after_dark ? T.dark : T.day)}</div></div>`;
+    const streets = (ours.main_streets || []).slice(0, 3);
+    $("via").hidden = !streets.length;
+    $("via").innerHTML = streets.length ? `${esc(T.via)} <b>${streets.map(esc).join("</b>, <b>")}</b>` : "";
+    $("streets").hidden = true;
+    const warn = (d.warnings || []).filter(Boolean);
+    $("note").hidden = !warn.length;
+    $("note").textContent = warn.join(" ");
+
+    const route = css("--route"), grey = css("--shortest");
+    const shortPts = d.shortest_route_points || [];
+    const ourPts = d.route_points || [];
+    if (shortPts.length > 1) add(L.polyline(shortPts, { color: grey, weight: 4, opacity: 0.9, dashArray: "7 9", lineCap: "butt" }), "short");
+    if (ourPts.length > 1) {
+      add(L.polyline(ourPts, { color: document.documentElement.dataset.theme === "dark" ? "#0b0f12" : "#ffffff", weight: 9, opacity: 0.85 }), "ours");
+      add(L.polyline(ourPts, { color: route, weight: 5, opacity: 1 }), "ours");
+    }
+    add(L.circleMarker([d.start.lat, d.start.lon], { radius: 7, color: route, weight: 3, fillColor: "#ffffff", fillOpacity: 1 })
+      .bindTooltip(`${esc(T.start)} · ${esc(d.start.name)}`, { direction: "top", offset: [0, -6] }), "ours");
+    legend([["ours", T.ourLoop, ""], ["short", T.shortestLoop, "dash"]]);
+    if (fit) {
+      const all = ourPts.concat(shortPts);
+      if (all.length > 1) map.fitBounds(L.latLngBounds(all), { padding: [18, 18], maxZoom: 16 });
+      else map.setView([d.start.lat, d.start.lon], 15);
+    }
+    setLinks(mapLink(d, 15), d.google_maps_approx);
+    setControls(d);
+  }
+
+  function drawHotspots(d, fit) {
+    $("title").textContent = T.hotspotsNear(args.place || d.place.name);
+    const streets = d.streets || [];
+    const top = streets.length ? streets[0].injury_crashes : 0;
+    $("stats").innerHTML =
+      `<div class="stat"><div class="n" style="color:var(--crash)">${fmt(d.injury_crashes_within_radius)}</div><div class="l">${esc(T.withinRadius(fmt(d.radius_m)))}</div></div>` +
+      `<div class="stat"><div class="n">${fmt(top)}</div><div class="l">${esc(T.worst)}</div></div>` +
+      `<div class="stat wide"><div class="n" style="font-size:20px">${esc(d.period || "")}</div><div class="l">${fmt(streets.length)} ${esc(T.streetsListed)}</div></div>`;
+    $("via").hidden = true;
+    $("note").hidden = !!streets.length;
+    $("note").textContent = streets.length ? "" : T.noStreets;
+    $("controls").hidden = true;
+
+    const crash = css("--crash");
+    add(L.circle([d.place.lat, d.place.lon], { radius: d.radius_m, color: crash, weight: 1.5, dashArray: "4 6", fillColor: crash, fillOpacity: 0.04, interactive: false }), "area");
+    add(L.circleMarker([d.place.lat, d.place.lon], { radius: 6, color: "#141A1F", weight: 3, fillColor: "#ffffff", fillOpacity: 1 })
+      .bindTooltip(esc(d.place.name), { direction: "top", offset: [0, -6] }), "area");
+    const markers = [];
+    streets.forEach((s, i) => {
+      if (typeof s.lat !== "number" || typeof s.lon !== "number") { markers.push(null); return; }
+      const r = 6 + 12 * Math.sqrt(top ? s.injury_crashes / top : 0);
+      const lines = [`<b>${esc(s.street)}</b>`, `${fmt(s.injury_crashes)} ${esc(T.crashes)} · ${fmt(s.people_hurt)} ${esc(T.hurt)}`];
+      if (typeof s.violent_crime_reports === "number") lines.push(`${fmt(s.violent_crime_reports)} ${esc(T.crime)}`);
+      const marker = add(L.circleMarker([s.lat, s.lon], { radius: r, color: "#ffffff", weight: 2, fillColor: crash, fillOpacity: 0.8 })
+        .bindTooltip(lines.join("<br>"), { direction: "top", offset: [0, -r] }), "spots");
+      markers.push(marker);
+    });
+    legend([["spots", T.hotspots, "dot"]]);
+
+    const list = $("streets");
+    list.hidden = !streets.length;
+    list.innerHTML = streets.map((s, i) =>
+      `<li data-i="${i}"><span class="rank">${i + 1}</span><span class="name">${esc(s.street)}</span>` +
+      `<span class="bar"><i style="width:${top ? Math.max(4, (100 * s.injury_crashes) / top) : 0}%"></i></span>` +
+      `<span class="count">${fmt(s.injury_crashes)}</span></li>`).join("");
+    list.onclick = (event) => {
+      const li = event.target.closest("li");
+      if (!li) return;
+      const marker = markers[Number(li.dataset.i)];
+      list.querySelectorAll("li").forEach((x) => x.classList.toggle("on", x === li));
+      if (marker) { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16)); marker.openTooltip(); }
+    };
+    if (fit) map.fitBounds(L.latLng(d.place.lat, d.place.lon).toBounds(d.radius_m * 2.1), { padding: [10, 10] });
+    setLinks(mapLink(d, 16), null);
+  }
+
+  function setLinks(mapUrl, gmaps) {
+    $("open").hidden = !mapUrl;
+    $("open").onclick = () => openLink(mapUrl);
+    $("gmaps").hidden = !gmaps;
+    $("gmaps").setAttribute("href", gmaps || "#");
+  }
+
+  // ---------- Re-plan from the map (only where the host lets the frame call the server's tools) ----------
+  const KMS = [3, 5, 8, 10];
+  let busy = false;
+  function setControls(d) {
+    const canCall = !!host.caps.serverTools && !!(args.start || (d.start && d.start.name));
+    $("controls").hidden = !canCall;
+    if (!canCall) return;
+    const km = Number(args.distance_km) || d.our_loop.km;
+    const nearest = KMS.reduce((a, b) => (Math.abs(b - km) < Math.abs(a - km) ? b : a));
+    $("km-group").innerHTML = KMS.map((k) =>
+      `<button type="button" data-km="${k}" aria-pressed="${k === nearest}"${busy ? " disabled" : ""}>${fmt(k)} km</button>`).join("");
+    $("mode-group").innerHTML =
+      `<button type="button" data-dark="0" aria-pressed="${!d.after_dark}"${busy ? " disabled" : ""}>☀ ${esc(T.dayBtn)}</button>` +
+      `<button type="button" data-dark="1" aria-pressed="${!!d.after_dark}"${busy ? " disabled" : ""}>☾ ${esc(T.darkBtn)}</button>`;
+  }
+  $("controls").addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button || busy || !current || current.kind !== "loop") return;
+    const d = current.data;
+    const next = { start: args.start || d.start.name, distance_km: Number(args.distance_km) || 5, prefer_parks: !!args.prefer_parks, avoid_busy_roads: !!args.avoid_busy_roads };
+    if (args.time) next.time = args.time;
+    if (button.dataset.km) next.distance_km = Number(button.dataset.km);
+    if (button.dataset.dark) { delete next.time; next.after_dark = button.dataset.dark === "1"; }
+    else if (!next.time) next.after_dark = !!d.after_dark;
+    replan(next);
+  });
+
+  function replan(next) {
+    busy = true;
+    setControls(current.data);
+    showOverlay(T.replanning);
+    request("tools/call", { name: "plan_running_loop", arguments: next }, 90000)
+      .then((result) => {
+        busy = false;
+        const data = dataFrom(result);
+        if (result.isError || !data || !data.our_loop) {
+          const text = (result.content || []).find((c) => c.type === "text");
+          showOverlay(text ? text.text : T.failed, true);
+          setControls(current.data);
+          setTimeout(hideOverlay, 4000);
+          return;
+        }
+        args = next;
+        render(data);
+        tellModel(data);
+      })
+      .catch((error) => { busy = false; showOverlay(error.message || T.failed, true); setControls(current.data); setTimeout(hideOverlay, 4000); });
+  }
+
+  // So the chatbot knows what the person now sees, if they ask about it next.
+  function tellModel(d) {
+    const o = d.our_loop, s = d.shortest_loop;
+    const text = `The person re-planned the loop in the Run the Block map: ${o.km} km from ${d.start.name}, ` +
+      `${d.after_dark ? "after dark" : "in daylight"} (${d.time}). Our loop passes ${o.injury_crashes_passed} ` +
+      `police-reported injury crashes; the plain shortest loop passes ${s.injury_crashes_passed}. ` +
+      `Main streets: ${(o.main_streets || []).slice(0, 4).join(", ")}. ${d.data_limits}`;
+    request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});
+  }
+
+  // ---------- Start ----------
+  setLanguage(navigator.language);
+  if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+  ensureMap();
+  $("title").textContent = T.planningShort;
+  showOverlay(T.planningShort);
+  request("ui/initialize", {
+    appInfo: { name: "run-the-block-map", version: "1.0.0" },
+    appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
+    protocolVersion: "2026-01-26",
+  }).then((result) => {
+    host.caps = result.hostCapabilities || {};
+    applyContext(result.hostContext || {});
+    notify("ui/notifications/initialized", {});
+  }).catch(() => notify("ui/notifications/initialized", {}));
+
+  // ChatGPT also hands the result over as window.openai.toolOutput (its older Apps SDK bridge).
+  function fromOpenAI() {
+    const o = window.openai;
+    if (!current && o && o.toolOutput && (o.toolOutput.our_loop || o.toolOutput.streets)) {
+      if (o.toolInput) args = { ...o.toolInput };
+      render(o.toolOutput);
+    }
+  }
+  window.addEventListener("openai:set_globals", fromOpenAI);
+  setTimeout(fromOpenAI, 0);
+})();
+</script>
+</body>
+</html>

@@ -15,11 +15,38 @@ and writes the answer; our server only runs the planner (code: `rtb/mcp_server.p
 
 | Tool | Asks for | Returns |
 |---|---|---|
-| `plan_running_loop` | `start` (landmark, park or address), `distance_km` (1–13), optional `time` (HH:MM today), `after_dark`, `prefer_parks`, `avoid_busy_roads` | Our loop and the plain shortest loop: km, minutes, main streets, injury crashes passed, streetlight complaints, violent-crime reports, risk score; a plain-English summary; 40 points along the loop; a Google Maps walking link (approximate: Google picks its own streets between 3 points); the map link; data limits |
-| `crash_hotspots_near` | `place`, `radius_m` (200–2000), `top` (1–20) | The streets with the most police-reported crashes that hurt a pedestrian or cyclist (past ~2 years), people hurt, and violent-crime reports per street |
+| `plan_running_loop` | `start` (landmark, park or address), `distance_km` (1–13), optional `time` (HH:MM today), `after_dark`, `prefer_parks`, `avoid_busy_roads` | Our loop and the plain shortest loop: km, minutes, main streets, injury crashes passed, streetlight complaints, violent-crime reports, risk score; a plain-English summary; both loops' paths (every turn, within about 4 m, at most 150 points each); a Google Maps walking link (approximate: Google picks its own streets between 3 points); the map link; data limits |
+| `crash_hotspots_near` | `place`, `radius_m` (200–2000), `top` (1–20) | The streets with the most police-reported crashes that hurt a pedestrian or cyclist (past ~2 years), people hurt, violent-crime reports per street, and where on each street the most crashes are (its worst block) |
 
 The server tells chatbots never to call a route "safe": they report "fewer reported crashes"
 and the data limits, like the app.
+
+## The map in the chat (MCP Apps)
+
+In chatbots that support MCP Apps, the open standard for tool interfaces (Claude on the web and
+desktop, ChatGPT, VS Code, Goose and others), both tools come with an interactive map right in
+the conversation. Other chatbots get the same answer as text.
+
+- **A loop:** our loop (green) over the plain shortest loop (grey dashes), the start, and three
+  numbers: injury crashes on our loop, on the shortest loop, and how many fewer, with the
+  distance, minutes and daylight or after dark. The legend chips hide or show each loop.
+- **Re-plan from the map:** 3 / 5 / 8 / 10 km and Day / After dark buttons ask the planner
+  again (MCP `tools/call` through the chat), no new message needed. The chatbot is told what
+  the person now sees (`ui/update-model-context`), so a follow-up question uses the new loop.
+  The buttons show only where the chat lets a map call tools.
+- **Hotspots:** the search circle, an orange dot on each listed street's worst block (bigger =
+  more crashes), and the ranked list; click a street to zoom to it.
+- **Open full map** opens the map site at the same spot; full screen where the chat offers it.
+- Follows the chat's light or dark theme and its fonts; Spanish when the chat is in Spanish.
+
+How it is built: `rtb/static/chat_map.html` (plain HTML and JavaScript, no build step) talks to
+the chat over the MCP Apps bridge (JSON-RPC over `postMessage`, protocol `2026-01-26`). The
+server serves it as the `ui://run-the-block/map-v1.html` resource with Leaflet 1.9.4 pasted in
+(`rtb/static/vendor/`, checked against Leaflet's published SHA-256), so the page loads no
+scripts from anywhere. Its only outside requests are OpenStreetMap map tiles, the one domain it
+declares (`tile.openstreetmap.org`); the chat blocks everything else. Links open through the
+chat (`ui/open-link`). If you change the page, bump the version in `MAP_UI`
+(`rtb/mcp_server.py`): chats may keep an old copy by its address.
 
 ## Add it to your chatbot
 
@@ -68,4 +95,8 @@ Locally: `uvicorn rtb.api:app --port 8001` serves the API with `/mcp`, or
   The app's own geocoding uses the same check.
 - DNS-rebinding protection is off on purpose: it protects servers on a person's own machine,
   and this one is public and read-only, so it would only risk rejecting real chatbots.
-- `RTB_MAP_URL` sets the map link in answers (default: the Railway map).
+- `RTB_MAP_URL` sets the map link in answers (default: the Railway map); the link opens on
+  the start (`?lat=…&lng=…&z=15`).
+- There is no per-IP rate limit on purpose: Claude's and ChatGPT's calls come from a few shared
+  servers, so a per-IP limit would throttle every user of a chatbot at once. The concurrency
+  cap above protects the database instead.

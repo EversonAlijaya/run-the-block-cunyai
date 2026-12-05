@@ -73,7 +73,10 @@ address.
 The API also serves an MCP connector at `/mcp` (`rtb/mcp_server.py`): add
 `https://route-api-production-7862de6f.up.railway.app/mcp` to ChatGPT, Claude or Gemini and ask
 for a route in a chat. Two read-only tools, `plan_running_loop` and `crash_hotspots_near`, on
-the same planner, with no AI calls on our side. Setup per chatbot: `docs/mcp.md`.
+the same planner, with no AI calls on our side. In Claude and ChatGPT both tools come with an
+interactive map in the chat (MCP Apps, `rtb/static/chat_map.html`): our loop over the shortest
+loop, with buttons to re-plan the distance or switch to after dark. Setup per chatbot and how
+the map works: `docs/mcp.md`.
 
 ## How it works (for the slides)
 

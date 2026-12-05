@@ -52,6 +52,8 @@ def test_plan_loop_after_dark_from_bmcc():
     assert 2 <= len(out["route_points"]) <= mcp_server.ROUTE_POINTS
     assert out["route_points"][0] == pytest.approx(out["route_points"][-1], abs=1e-3)  # a loop
     assert out["google_maps_approx"].startswith("https://www.google.com/maps/dir/?api=1")
+    assert 2 <= len(out["shortest_route_points"]) <= mcp_server.ROUTE_POINTS  # drawn on the map
+    assert out["open_in_run_the_block"].startswith(mcp_server.MAP_URL + "?lat=")
     assert "safe" not in out["summary"].lower().replace("unsafe", "")
     assert "not the same as safe" in out["data_limits"]
 
@@ -88,6 +90,31 @@ def test_hotspots_rank_the_crash_street_first():
     counts = [s["injury_crashes"] for s in out["streets"]]
     assert counts == sorted(counts, reverse=True)
     assert out["injury_crashes_within_radius"] >= sum(counts)
+    place = out["place"]
+    for street in out["streets"]:  # each street's hotspot, for the map, inside the radius
+        dy = (street["lat"] - place["lat"]) * 110_540
+        dx = (street["lon"] - place["lon"]) * 111_320 * 0.76
+        assert (dx * dx + dy * dy) ** 0.5 <= 1500
+
+
+def test_both_tools_come_with_the_in_chat_map():
+    tools = run(lambda client: client.list_tools()).tools
+    for tool in tools:
+        assert tool.meta["ui"]["resourceUri"] == mcp_server.MAP_UI
+
+
+def test_map_page_is_one_self_contained_mcp_app():
+    contents = run(lambda client: client.read_resource(mcp_server.MAP_UI)).contents
+    page = contents[0]
+    assert page.mime_type == "text/html;profile=mcp-app"
+    assert page.meta["ui"]["csp"] == {"resourceDomains": ["https://tile.openstreetmap.org"]}
+    assert page.meta["ui"]["prefersBorder"] is True
+    html = page.text
+    assert html.startswith("<!doctype html>") and "Leaflet 1.9.4" in html
+    assert "__LEAFLET" not in html  # both markers filled in
+    assert "ui/initialize" in html and "ui/notifications/tool-result" in html
+    # Nothing loaded from elsewhere: no outside scripts, styles or fetches.
+    assert "<script src" not in html and "<link" not in html and "fetch(" not in html
 
 
 def test_busy_planner_says_so(monkeypatch):
@@ -116,6 +143,13 @@ def test_mounted_at_mcp_on_the_route_api(monkeypatch):
                                  json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
             assert {t["name"] for t in listed.json()["result"]["tools"]} == {
                 "plan_running_loop", "crash_hotspots_near"}
+            # Hosts on this (2025) handshake still see each tool's map and can read the page.
+            for tool in listed.json()["result"]["tools"]:
+                assert tool["_meta"]["ui"]["resourceUri"] == mcp_server.MAP_UI
+            page = client.post("/mcp", headers={**HEADERS, "MCP-Protocol-Version": "2025-06-18"},
+                               json={"jsonrpc": "2.0", "id": 3, "method": "resources/read",
+                                     "params": {"uri": mcp_server.MAP_UI}}).json()["result"]["contents"][0]
+            assert page["mimeType"] == "text/html;profile=mcp-app" and page["_meta"]["ui"]["csp"]
             assert client.get("/health").json()["mcp"] == "/mcp"  # the API's own routes still win
 
 

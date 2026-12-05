@@ -24,7 +24,7 @@ from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Res
 
 router = APIRouter(include_in_schema=False)
 
-EFFECTIVE = "December 4, 2026"
+EFFECTIVE = "December 5, 2026"
 REPO = "https://github.com/EversonAlijaya/run-the-block-cunyai"
 ISSUES = f"{REPO}/issues"
 MAP_URL = os.getenv("RTB_MAP_URL", "https://map-production-fa049268.up.railway.app")
@@ -85,7 +85,8 @@ from your location if you ask), the distance, the time and mode, your preference
 you type in the request box.</li>
 <li><b>Through the chatbot connector:</b> only what your chatbot sends to our tools: a place, a
 distance, a time and preferences. Your chatbot decides what to send. We don't receive your
-conversation.</li>
+conversation. The connector's map inside the chat asks our tool for a new route the same way
+when you press its distance or day / after-dark buttons.</li>
 <li><b>Like any website:</b> our hosting provider sees your IP address and the time and address
 of each request.</li>
 </ul>
@@ -106,7 +107,8 @@ chatbot connector makes no AI calls of its own.</li>
 complaints, NYPD crime complaints, streets). The website's map layers load it straight from
 your browser. Your route requests are not stored there.</li>
 <li><b>OpenStreetMap</b> (map tiles) and <b>unpkg</b> (map software): your browser loads these
-directly when you open the website.</li>
+directly when you open the website. The connector's map inside Claude, ChatGPT and other
+chatbots loads OpenStreetMap tiles the same way; its map software comes from our server.</li>
 </ul>
 
 <h2>Your location</h2>

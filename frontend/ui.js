@@ -74,9 +74,6 @@
   // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
   window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
 
-  // The view the page opened with: Recenter goes back to it until a route is drawn.
-  const homeView = { center: map.getCenter(), zoom: map.getZoom() };
-
   // Show the route as large as the map allows. On a phone that is the route alone, clear of
   // the banner at the top of the map and the buttons at the bottom; on a wide screen the
   // dashed shortest loop and the other routes on offer are kept in view too.
@@ -86,10 +83,7 @@
   // asked for while another zoom is still running.
   const phoneLayout = window.matchMedia("(max-width: 960px)");
   function showRoute() {
-    if (!map.hasLayer(routeGroup) || !routeLine.getLatLngs().length) {
-      map.setView(homeView.center, homeView.zoom, { animate: true });
-      return;
-    }
+    if (!routeLine.getLatLngs().length) return; // no route yet
     if (map._animatingZoom) { map.once("zoomend", showRoute); return; }
     const bounds = L.latLngBounds(routeLine.getLatLngs());
     if (!phoneLayout.matches) {
@@ -102,7 +96,6 @@
       ? { paddingTopLeft: [20, 66], paddingBottomRight: [20, 96], maxZoom: 17, animate: false }
       : { padding: [40, 40], maxZoom: 16, animate: false });
   }
-  $("#recenter").addEventListener("click", showRoute);
 
   function drawPlan(plan, fit = true) {
     shortestLine.setLatLngs(plan.shortest ? plan.shortest.coordinates : []);

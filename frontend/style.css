@@ -167,17 +167,17 @@ textarea, input[type="text"], input[type="number"] {
 .start-row { display: flex; flex-wrap: wrap; gap: 6px; } /* a narrow column: button below */
 .start-field { position: relative; flex: 1 1 170px; min-width: 0; }
 .start-field input { width: 100%; }
-/* Suggestions under the start box (suggest.js). */
-#start-suggestions {
+/* Suggestions under the start and end boxes (suggest.js). */
+.suggestions {
   position: absolute; z-index: 20; top: calc(100% + 4px); left: 0; right: 0;
   margin: 0; padding: 4px 0; list-style: none;
   background: var(--panel); color: var(--ink);
   border: 1px solid var(--line); border-radius: 12px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
 }
-#start-suggestions[hidden] { display: none; }
-#start-suggestions li { padding: 8px 12px; font-size: 14px; line-height: 1.3; cursor: pointer; }
-#start-suggestions li:hover, #start-suggestions li[aria-selected="true"] {
+.suggestions[hidden] { display: none; }
+.suggestions li { padding: 8px 12px; font-size: 14px; line-height: 1.3; cursor: pointer; }
+.suggestions li:hover, .suggestions li[aria-selected="true"] {
   background: color-mix(in srgb, var(--route-text) 12%, transparent);
 }
 .field-btn {
@@ -194,6 +194,15 @@ textarea, input[type="text"], input[type="number"] {
   cursor: pointer;
 }
 .field-btn:disabled { opacity: 0.6; cursor: default; }
+/* "Select an end point": a box like Use my location, the full width, words centred. */
+.wide-btn { display: block; width: 100%; margin-top: 6px; text-align: center; }
+.wide-btn[hidden], #end-section[hidden], #distance-section[hidden] { display: none; }
+/* Desktop's narrow column: each button gets its own full-width row under its box, words
+   centred, matching "Select an end point". */
+@media (min-width: 961px) {
+  .start-field { flex-basis: 100%; }
+  .start-row .field-btn { flex: 1 1 100%; text-align: center; }
+}
 .field-note { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 .field-note[hidden] { display: none; }
 .field-note.error { color: var(--heat); }
@@ -240,7 +249,7 @@ textarea:focus, input:focus, button:focus-visible {
   cursor: pointer;
 }
 .check input { accent-color: var(--route); width: 16px; height: 16px; }
-.hint { margin: 5px 0 0; font-size: 12px; color: var(--muted); }
+.hint { margin: 5px 0 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line */
 
 #find {
   width: 100%;
@@ -381,6 +390,9 @@ textarea:focus, input:focus, button:focus-visible {
   white-space: nowrap;
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
 }
+
+/* The finish pin (A to B): the same pin, dark, so start and finish never look alike. */
+.start-pin.finish .start-pin-head, .start-pin.finish .start-pin-label { background: #1d2329; }
 
 /* Shown over the map while a route is being planned. */
 #map-loading {
@@ -834,10 +846,11 @@ textarea:focus, input:focus, button:focus-visible {
   /* The open legend reaches across the bottom, where the readout sits: it steps aside too. */
   #map-legend:not(.collapsed) ~ .map-tools #follow-status { visibility: hidden; }
   .start-row .field-btn { min-height: 46px; font-size: 15px; }
+  .wide-btn { min-height: 46px; font-size: 15px; }
   /* Suggestions as wide as the whole row (box and button side by side here). */
   .start-row { position: relative; }
   .start-field { position: static; }
-  #start-suggestions li { padding: 11px 14px; font-size: 15px; } /* thumb-sized */
+  .suggestions li { padding: 11px 14px; font-size: 15px; } /* thumb-sized */
   .field-note { font-size: 14px; }
   #map-legend.collapsed { padding: 2px 12px; border-radius: 22px; } /* a pill, like Follow me */
   #map-legend.collapsed .legend-row { display: none; }   /* errors (#message) still show */

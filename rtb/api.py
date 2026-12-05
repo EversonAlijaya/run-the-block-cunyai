@@ -137,6 +137,8 @@ class PreferencesIn(BaseModel):
 class PlanIn(BaseModel):
     text: str | None = Field(None, max_length=300)
     start: StartIn = StartIn()
+    # An end address: a route from start to end instead of a loop (distance_km is then unused).
+    end: StartIn | None = None
     distance_km: float = Field(5, ge=1, le=13)
     mode: str = Field("day", pattern="^(day|night|dark|heat)$")
     # The page's time slider: plan for this hour today (0-23). Day or after dark then follows

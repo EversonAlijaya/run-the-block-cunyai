@@ -101,6 +101,14 @@ the map works: `docs/mcp.md`.
   work without it.
 - **Loops:** triangle loops in 12 directions, cost = length x (1 + risk), reused blocks cost 4x,
   resized to within 10% of the distance; the lowest-risk one wins.
+- **Start to end (A to B):** with an end address (`end` in POST /plan, or "from A to B" /
+  "end at B" in the text) the route is the lowest-cost path between the two, same cost, and the
+  plain shortest path is the comparison (`router.safest_path`). Alternatives: the blocks already
+  offered cost 4x, so the next path goes around them; kept if it shares at most half its blocks
+  and is at most 30% longer (`router.alternative_paths`). The streets loaded are the area around
+  the midpoint. An end 150 m to 10 km away (straight line) is planned; an end not found is an
+  error, never BMCC. Across the water the loaded streets don't connect yet, so those ends get a
+  clear error.
 - **AI:** Gemini (Claude as automatic backup) reads the request and writes the explanation from
   the facts only; NYC GeoSearch finds the start place; rules take over if every AI fails.
   A start the search can't match word for word (a nickname like "nyu third north", which it

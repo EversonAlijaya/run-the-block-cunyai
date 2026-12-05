@@ -157,6 +157,12 @@ shape; the page doesn't use it.
   follows `request.time`. Without an hour the planner rounds now to the nearest hour
   (9:57 PM plans for 10 PM). A time typed in the text box wins over both.
 - Changing the mode or distance on a route already shown sends the form again with `text: null`.
+- `end` (optional) is `{ "address": "..." }` from the "Select an end point" box, or `null` for a
+  loop. With an end, the route runs one way from start to end and `distance_km` is not used
+  (the two places set the length). With `text`, only the words decide: "from A to B", "end at B"
+  or "finish at B" names an end; any other text plans a loop, even if `end` is filled in. An end
+  must be 150 m to about 10 km (straight line) from the start, on streets that connect to it
+  (not across the water yet); otherwise the answer is `422` with an `error` saying why.
 
 **Response:** `200` with JSON:
 
@@ -165,6 +171,7 @@ shape; the page doesn't use it.
   "request": {
     "text": null,
     "start": { "address": "BMCC (199 Chambers St)", "lat": 40.718, "lng": -74.0119 },
+    "end": null,
     "distance_km": 5.0,
     "mode": "day",
     "time": "2026-12-04T16:00:52-05:00",

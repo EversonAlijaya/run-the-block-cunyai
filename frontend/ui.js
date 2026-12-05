@@ -67,10 +67,22 @@
     }),
     keyboard: false,
     zIndexOffset: 500,
-    title: "Start and finish",
+    title: "Start",
+  });
+  // A to B only (an end address): a dark pin where the route ends.
+  const endMarker = L.marker([0, 0], {
+    icon: L.divIcon({
+      className: "",
+      html: '<div class="start-pin finish"><span class="start-pin-head"></span><span class="start-pin-label">Finish</span></div>',
+      iconSize: [30, 40],
+      iconAnchor: [15, 38],
+    }),
+    keyboard: false,
+    zIndexOffset: 400,
+    title: "Finish",
   });
   layersControl.addOverlay(routeGroup, "Your route");
-  layersControl.addOverlay(shortestLine, "Shortest loop");
+  layersControl.addOverlay(shortestLine, "Shortest route");
   layersControl.addOverlay(altGroup, "Other routes");
   // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
   window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
@@ -88,13 +100,14 @@
     if (map._animatingZoom) { map.once("zoomend", showRoute); return; }
     const bounds = L.latLngBounds(routeLine.getLatLngs());
     if (!phoneLayout.matches) {
-      if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both loops
+      if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both routes
       if (map.hasLayer(altGroup)) altGroup.eachLayer((l) => bounds.extend(l.getBounds())); // and the others
     }
     map.stop();
     map.invalidateSize({ animate: false });
     map.fitBounds(bounds, phoneLayout.matches
-      ? { paddingTopLeft: [20, 66], paddingBottomRight: [20, 96], maxZoom: 17, animate: false }
+      // Room for the pins (40 px above their spot) under the time card and round buttons.
+      ? { paddingTopLeft: [26, 112], paddingBottomRight: [26, 96], maxZoom: 17, animate: false }
       : { padding: [40, 40], maxZoom: 16, animate: false });
   }
 
@@ -106,6 +119,10 @@
     // The pin goes where the route itself begins (the street corner nearest the address).
     if (plan.route.coordinates.length) startMarker.setLatLng(plan.route.coordinates[0]);
     else if (Number.isFinite(start.lat) && Number.isFinite(start.lng)) startMarker.setLatLng([start.lat, start.lng]);
+    // A to B: the finish pin where the route ends. A loop ends at its start: no second pin.
+    const coords = plan.route.coordinates;
+    if (plan.request.end && coords.length) endMarker.setLatLng(coords[coords.length - 1]).addTo(map);
+    else endMarker.remove();
     altGroup.clearLayers();
     options.forEach((option, i) => {
       if (i === chosen) return;
@@ -170,9 +187,13 @@
     const text = $("#ask").value.trim();
     const address = $("#start").value.trim();
     if (!address && !(includeText && text)) throw new Error("Type a start address, or ask in plain English.");
+    const toEnd = !$("#end-section").hidden;
+    const endAddress = $("#end").value.trim();
+    if (toEnd && !endAddress) throw new Error("Type an end address, or press Loop.");
     return {
       text: includeText && text ? text : null,
       start: { address },
+      end: toEnd ? { address: endAddress } : null, // null = a loop back to the start
       distance_km: selectedKm(),
       mode: state.mode,
       // The time slider's hour, or null after a mode button (the planner picks the hour then).
@@ -186,7 +207,11 @@
   function syncControls(request) {
     const mode = request.mode === "dark" ? "night" : request.mode;
     if (MODE_NAMES[mode] && mode !== state.mode) setMode(mode);
-    if (request.distance_km) setDistance(Math.round(request.distance_km * 2) / 2);
+    // A to B: the route's length isn't a distance choice, so the buttons keep theirs.
+    if (request.distance_km && !request.end) setDistance(Math.round(request.distance_km * 2) / 2);
+    // Loop or A to B as planned: words without an end point plan a loop, so the end box closes.
+    setEndPoint(Boolean(request.end), false);
+    if (request.end && request.end.address) $("#end").value = request.end.address;
     for (const [name, on] of Object.entries(request.preferences || {})) {
       const box = $(`#planner input[name="${CSS.escape(name)}"]`);
       if (box) box.checked = Boolean(on);
@@ -232,7 +257,7 @@
     state.useHour = true;
   });
 
-  // "40% fewer injury crashes and 25% fewer violent-crime reports than the shortest loop."
+  // "40% fewer injury crashes and 25% fewer violent-crime reports than the shortest route."
   // (The hour is already in the card's "Run at 10 PM" line.)
   function renderHourInsight(plan) {
     const el = $("#hour-insight");
@@ -253,8 +278,8 @@
     ].filter(Boolean);
     const sentence = parts.join(" and ");
     el.textContent = parts.length
-      ? `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} than the shortest loop.`
-      : "The shortest loop passes no reported crashes or crime either.";
+      ? `${sentence.charAt(0).toUpperCase()}${sentence.slice(1)} than the shortest route.`
+      : "The shortest route passes no reported crashes or crime either.";
   }
 
   // ---------- Right panel ----------
@@ -470,7 +495,7 @@
       : "Passes about as many reported injury crashes";
     const length = Math.abs(extra) < 100 ? "at about the same length"
       : extra > 0 ? `for ${km(extra)} more running` : `and is ${km(-extra)} shorter`;
-    return `${crashes} than the shortest loop, ${length}.`;
+    return `${crashes} than the shortest route, ${length}.`;
   }
 
   function showWarnings(warnings) {
@@ -560,6 +585,21 @@
   }
   $("#use-location").addEventListener("click", useMyLocation);
   $("#start").addEventListener("input", () => showStartNote("", false));
+
+  // ---------- Loop or A to B ----------
+  // A loop by default. "Select an end point" shows an end box (its "Loop" button goes
+  // back); with an end point the two places set the length, so the distance buttons hide.
+  // moveFocus: false when a planned route switches it (syncControls), not the runner.
+  function setEndPoint(on, moveFocus = true) {
+    if ($("#end-section").hidden === !on) return; // already so
+    $("#end-section").hidden = !on;
+    $("#end-toggle").hidden = on;
+    $("#distance-section").hidden = on;
+    if (!on) $("#end").value = "";
+    if (moveFocus) (on ? $("#end") : $("#end-toggle")).focus();
+  }
+  $("#end-toggle").addEventListener("click", () => setEndPoint(true));
+  $("#loop-btn").addEventListener("click", () => setEndPoint(false));
 
   // ---------- Planning ----------
   async function findRoute(includeText) {

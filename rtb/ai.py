@@ -468,7 +468,7 @@ City. Answer with JSON only, using exactly these keys:
  "end_at_track": true or false}
 Rules: start_place is the place or address as written (a park, a school, a street corner, a
 neighborhood) with obvious spelling mistakes fixed ("washinton sq park" -> "Washington Square
-Park"), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
+Park"), or null; only where the run starts: in "from A to B", start_place is A. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
 "tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
 If no time is given, time_24h is null (= now). avoid_busy_roads is true if they ask to avoid
 traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
@@ -501,11 +501,29 @@ def _rules_parse(text: str) -> dict:
         out["time_24h"] = "19:00"
     elif re.search(r"morning|sunrise", t):
         out["time_24h"] = "07:00"
-    if m := re.search(r"\b(?:from|starting at|start at|near|desde|cerca de)\s+(.+?)"
-                      r"(?=\s+(?:at|from|until|till|starting|tonight|this|tomorrow|today|in the|around|avoid|and|along|through|via|by|past|with|for|,)\b|[,.!?]|$)", t):
+    # A place ends at the next word that starts another part of the request.
+    place_end = (r"(?=\s+(?:at|from|to|hasta|until|till|starting|ending|end|ends|finish|finishing|"
+                 r"tonight|this|tomorrow|today|esta|mañana|hoy|in the|around|avoid|and|along|through|via|by|past|"
+                 r"with|for|,)\b|[,.!?]|$)")
+    if m := re.search(r"\b(?:from|starting at|start at|near|desde|cerca de)\s+(.+?)" + place_end, t):
         out["start_place"] = m.group(1).strip()
-    # "from Washington Square Park" names a start, not a wish to run through parks.
-    rest = t.replace(out["start_place"], " ") if out["start_place"] else t
+    # An end point only when the words name one: "from A to B", "end at B", "finish at B".
+    # Anything else is a loop. ("to" alone is too common: "up to 5k", "close to home".)
+    out["end_place"] = None
+    if out["start_place"] and (m := re.search(
+            r"\b(?:from|desde)\s+" + re.escape(out["start_place"]) + r"\s+(?:to|hasta)\s+(.+?)" + place_end, t)):
+        out["end_place"] = m.group(1).strip()
+    elif m := re.search(r"\b(?:end|ends|ending|finish|finishes|finishing|terminando)\s+(?:at|in|near|en)\s+(.+?)"
+                        + place_end, t):
+        out["end_place"] = m.group(1).strip()
+    if out["end_place"] and re.search(r"\btrack\b|pista", out["end_place"]):
+        out["end_place"] = None  # "finish at a track" is the track wish (end_at_track), no address
+    # "from Washington Square Park" names a start, not a wish to run through parks; the same
+    # for an end place ("to Prospect Park").
+    rest = t
+    for place in (out["start_place"], out["end_place"]):
+        if place:
+            rest = rest.replace(place, " ")
     out["prefer_parks"] = bool(re.search(r"park|greenway|waterfront|river|parque", rest))
     return out
 
@@ -530,6 +548,26 @@ def _start_point(place: str | None, notes: list[str], use_geocoder: bool,
             notes.append(f"Couldn't look up '{place}' right now, starting at BMCC. Click the map "
                          "to choose a start.")
     return PLACES[DEFAULT_PLACE]
+
+
+def _end_point(place: str, use_llm: bool = True) -> tuple[str, float, float]:
+    """(name, lat, lon) of a route's end address. Unlike the start, there is no fallback to
+    BMCC: a run must never end somewhere the runner didn't ask for, so a place not found is an
+    error the page shows."""
+    key = place.lower().strip()
+    match = next((k for k in PLACES if key and re.search(rf"\b{re.escape(k)}\b", key)), None)
+    if match:
+        return PLACES[match]
+    try:
+        found = geocode(place, use_llm=use_llm)
+    except ValueError:  # outside NYC: the message names the place
+        raise
+    except Exception as error:  # no internet etc.
+        print(f"[rtb.ai] end geocoding failed: {type(error).__name__}: {error}")
+        raise ValueError("Couldn't look up the end address right now. Try again in a moment.")
+    if not found:
+        raise ValueError(f"Couldn't find '{place}' in NYC. Try another end address, or press Loop.")
+    return found
 
 
 def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
@@ -590,35 +628,38 @@ in the same language as their request (English if there is no request): a reques
 gets a Spanish answer, even though the facts are in English. Use only the facts
 given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
 crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
-If crime_counted is true you may say the loop passes fewer police reports of violent crime;
+If facts has an "end", the route runs one way from start to end: call it a route, not a loop.
+If crime_counted is true you may say the route passes fewer police reports of violent crime;
 never call a street or neighborhood dangerous, bad or safe.
 Answer as JSON: {"explanation": "..."}"""
 
 
 def _rules_explain(facts: dict) -> str:
     """Backup template, built from the same facts, when no AI model answers."""
-    parts = [f"This {facts['route_km']} km loop from {facts['start']} "
+    kind = "route" if facts.get("end") else "loop"  # one way to an end point, or a loop
+    where = f"from {facts['start']} to {facts['end']}" if facts.get("end") else f"from {facts['start']}"
+    parts = [f"This {facts['route_km']} km {kind} {where} "
              f"(about {facts['minutes_at_6_min_per_km']} minutes) keeps to blocks with "
-             f"{facts['risk_reduction_pct']}% fewer reported crashes than the most direct loop"]
+             f"{facts['risk_reduction_pct']}% fewer reported crashes than the most direct {kind}"]
     if facts.get("avoided_streets"):
         parts[0] += f", skipping {', '.join(facts['avoided_streets'][:2])}"
     parts[0] += "."
     if facts.get("crash_hotspots_avoided"):
         n = facts['crash_hotspots_avoided']
-        parts.append(f"It avoids {n} crash hotspot{'' if n == 1 else 's'} the direct loop "
+        parts.append(f"It avoids {n} crash hotspot{'' if n == 1 else 's'} the direct {kind} "
                      "passes.")
     elif facts["plain_route_people_hurt_near_this_hour"] > facts["route_people_hurt_near_this_hour"]:
         parts.append(f"In the {facts.get('history_period', 'past year')}, "
                      f"{facts['route_people_hurt_near_this_hour']:.0f} people were hurt on these "
                      f"blocks around this time of day, against "
-                     f"{facts['plain_route_people_hurt_near_this_hour']:.0f} on the direct loop.")
+                     f"{facts['plain_route_people_hurt_near_this_hour']:.0f} on the direct {kind}.")
     if facts.get("running_tracks_passed"):
         parts.append(f"It passes {facts['running_tracks_passed'][0]}.")
     if facts.get("crime_counted") and (facts.get("plain_route_violent_crime_reports", 0)
                                        > facts.get("route_violent_crime_reports", 0)):
         parts.append(f"It passes {facts['route_violent_crime_reports']} police reports of violent "
                      f"crime, against {facts['plain_route_violent_crime_reports']} on the direct "
-                     "loop.")
+                     f"{kind}.")
     if facts["dark"]:
         parts.append("It will be dark, so blocks with reported broken streetlights count extra.")
     return " ".join(parts)

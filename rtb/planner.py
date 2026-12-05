@@ -25,10 +25,16 @@ import pandas as pd
 from rtb import ai
 from rtb.data import CACHE_DIR, CityData, load, load_area, load_from_db
 from rtb.risk import CRIME_SEVERITY, MODES, RiskModel, crime_weight
-from rtb.router import Route, StreetGraph, distinct_alternatives, plan_loop
+from rtb.router import (Route, StreetGraph, alternative_paths, distinct_alternatives, plan_loop,
+                        safest_path)
 from rtb.sun import NYC_TZ, is_dark
 
 MAX_START_DISTANCE_M = 300   # a start point farther than this from any loaded street is refused
+# A to B (an end address instead of a loop): the end must be at least this far from the start
+# (closer, a loop makes more sense), and at most a 13 km run away, the longest loop the app
+# plans: 13 km of streets is about 10 km in a straight line (GRID_DETOUR, rtb/router.py).
+MIN_END_DISTANCE_M = 150
+MAX_END_STRAIGHT_M = 10_000
 HIGH_RISK = 2.0              # "risky street" = at least twice the average block
 RUN_MIN_PER_KM = 6           # build guide Step 19
 TRACK_NEAR_M = 150           # a running track this close to the route counts as "passed"
@@ -145,6 +151,33 @@ def _context(lat: float, lon: float, target_m: float) -> dict:
     borough = _borough_for(lat, lon)
     if borough is not None:
         return borough
+    return _area_context(lat, lon, target_m)
+
+
+def straight_m(a: tuple[float, float], b: tuple[float, float]) -> float:
+    """Straight-line meters between two (lat, lon) points (fine at NYC's scale)."""
+    dy = (a[0] - b[0]) * 110_540
+    dx = (a[1] - b[1]) * 111_320 * math.cos(math.radians((a[0] + b[0]) / 2))
+    return float(math.hypot(dx, dy))
+
+
+def _pair_context(start: tuple[float, float], end: tuple[float, float]) -> dict:
+    """Streets for a route from start to end: a preloaded borough that has both, else the area
+    around the midpoint, big enough to hold both with room for a detour."""
+    if "graph" in _state:
+        return _state
+    with _areas_lock:
+        boroughs = list(_boroughs.values())
+    for ctx in boroughs:
+        g = ctx["graph"]
+        if max(g.distance_to_network_m(*start), g.distance_to_network_m(*end)) <= MAX_START_DISTANCE_M:
+            return ctx
+    mid = ((start[0] + end[0]) / 2, (start[1] + end[1]) / 2)
+    # area_radius_m(target) = 0.5 x target + 1 km: half the distance plus 1.5 km of margin.
+    return _area_context(mid[0], mid[1], straight_m(start, end) + 1000)
+
+
+def _area_context(lat: float, lon: float, target_m: float) -> dict:
     radius = area_radius_m(target_m)
     key = (round(lat / 0.005), round(lon / 0.005), round(radius / 500))
     with _areas_lock:
@@ -285,8 +318,9 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
          km: float | None = None, miles: float | None = None, when: datetime | None = None,
          mode: str | None = None, avoid_busy: bool | None = None, prefer_parks: bool | None = None,
          city: CityData | None = None, use_llm: bool = True, _keep: bool = False,
-         start_name: str | None = None) -> dict:
-    """Plan a lower-risk loop.
+         start_name: str | None = None, end: tuple[float, float] | None = None,
+         end_name: str | None = None) -> dict:
+    """Plan a lower-risk loop, or with `end` (lat, lon) a lower-risk route from start to end.
 
     text:  what the runner typed, e.g. "5k loop from Washington Square Park tonight".
     start, km/miles, when, mode ("day" / "dark" / "heat"), avoid_busy, prefer_parks:
@@ -310,35 +344,66 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
         req.prefer_parks = prefer_parks
     mode = mode or ("dark" if req.dark else "day")
 
-    target_m = req.miles * 1609.344
-    ctx = _context(req.lat, req.lon, target_m)
-    graph: StreetGraph = ctx["graph"]
     warnings = list(req.notes)
-    if graph.distance_to_network_m(req.lat, req.lon) > MAX_START_DISTANCE_M:
-        raise ValueError("That start point is more than 300 m from any loaded street. "
-                         "Pick a point on a street in a borough the team has loaded.")
-    sx, sy = graph.to_xy(req.lat, req.lon)
-    if np.hypot(*(np.array([sx, sy]) - ctx["data_center"])) + target_m / (3 * 1.27) > ctx["data_radius_m"]:
-        warnings.append("This loop reaches the edge of the loaded streets, so it may be shorter "
-                        "or squarer than asked.")
-
     hour = req.when.hour + req.when.minute / 60
-    risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
-    safe, tried = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
-    plain, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=0.0)
-    for label, r in (("loop", safe), ("comparison loop", plain)):
-        off = r.length_m / target_m - 1
-        if abs(off) > 0.10:
-            warnings.append(f"The {label} is {r.length_m / 1000:.1f} km, {abs(off):.0%} "
-                            f"{'shorter' if off < 0 else 'longer'} than asked: the streets here "
-                            "don't allow a closer fit.")
+    start = (req.lat, req.lon)
+    if end is not None:  # A to B: the two places set the length
+        apart = straight_m(start, end)
+        if apart < MIN_END_DISTANCE_M:
+            raise ValueError("The end is right next to the start. Press Loop for a loop instead, "
+                             "or pick an end farther away.")
+        if apart > MAX_END_STRAIGHT_M:
+            raise ValueError(f"The end is {apart / 1000:.0f} km from the start in a straight line, "
+                             "more than a 13 km run. Pick an end closer to the start.")
+        ctx = _pair_context(start, end)
+        graph: StreetGraph = ctx["graph"]
+        # The graph keeps only its biggest connected piece: across water the loaded streets
+        # may not join, and the far side is left out.
+        if max(graph.distance_to_network_m(*start), graph.distance_to_network_m(*end)) > MAX_START_DISTANCE_M:
+            raise ValueError("Couldn't connect the start and the end on the streets loaded, "
+                             "maybe because there is water between them. Try an end on the same "
+                             "side of the river.")
+        risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
+        safe = safest_path(graph, start, end, risk, safety=req.safety)
+        plain = safest_path(graph, start, end, risk, safety=0.0)
+        target_m = safe.length_m
+        parent = ctx["model"].parent_street
+        find_alternatives = lambda: alternative_paths(  # noqa: E731
+            graph, start, end, risk, safe, safety=req.safety, same_block=lambda sid: parent.get(sid, sid))
+    else:
+        target_m = req.miles * 1609.344
+        ctx = _context(req.lat, req.lon, target_m)
+        graph = ctx["graph"]
+        if graph.distance_to_network_m(req.lat, req.lon) > MAX_START_DISTANCE_M:
+            raise ValueError("That start point is more than 300 m from any loaded street. "
+                             "Pick a point on a street in a borough the team has loaded.")
+        sx, sy = graph.to_xy(req.lat, req.lon)
+        if np.hypot(*(np.array([sx, sy]) - ctx["data_center"])) + target_m / (3 * 1.27) > ctx["data_radius_m"]:
+            warnings.append("This loop reaches the edge of the loaded streets, so it may be shorter "
+                            "or squarer than asked.")
+        risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
+        safe, tried = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
+        plain, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=0.0)
+        for label, r in (("loop", safe), ("comparison loop", plain)):
+            off = r.length_m / target_m - 1
+            if abs(off) > 0.10:
+                warnings.append(f"The {label} is {r.length_m / 1000:.1f} km, {abs(off):.0%} "
+                                f"{'shorter' if off < 0 else 'longer'} than asked: the streets here "
+                                "don't allow a closer fit.")
+        parent = ctx["model"].parent_street
+        # Other loops worth offering: lower risk first, each mostly on different streets.
+        find_alternatives = lambda: distinct_alternatives(  # noqa: E731
+            safe, tried, target_m, same_block=lambda sid: parent.get(sid, sid))
     facts = route_summary(safe, plain, ctx, start_name=req.start_name, when=req.when,
                           mode=mode, hour=hour)
+    if end is not None:
+        facts["end"] = end_name or "the point you picked"
     explanation, explained_by = ai.explain_route(facts, req.text, use_llm=use_llm)
 
     result = {
         "request": {"text": req.text, "start_name": req.start_name, "start": [req.lat, req.lon],
-                    "km": round(req.miles * 1.609344, 2), "miles": round(req.miles, 2),
+                    "end_name": facts.get("end"), "end": list(end) if end is not None else None,
+                    "km": round(target_m / 1000, 2), "miles": round(target_m / 1609.344, 2),
                     "when": req.when.isoformat(), "mode": mode, "dark": req.dark,
                     "avoid_busy": req.avoid_busy, "prefer_parks": req.prefer_parks,
                     "parsed_by": req.parsed_by},
@@ -352,10 +417,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
     }
     if _keep:  # plan_for_app needs the routes themselves, not just their JSON
         result["_internal"] = (safe, plain, ctx, int(round(hour)) % 24, risk)
-        # Other loops worth offering: lower risk first, each mostly on different streets.
-        parent = ctx["model"].parent_street
-        result["_alternatives"] = distinct_alternatives(
-            safe, tried, target_m, same_block=lambda sid: parent.get(sid, sid))
+        result["_alternatives"] = find_alternatives()
     return result
 
 
@@ -474,7 +536,18 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         name, lat, lon = ai._start_point(address or None, notes, use_geocoder=bool(address),
                                          use_llm=use_llm)
         kwargs["start"] = (lat, lon)
-    if not said.get("distance_km"):
+    # An end address makes it a route from start to end: the two places set the length, so
+    # distance_km (form or text) is not used.
+    # With text, only the words decide: no end point in them means a loop, even if the end box
+    # is filled in (the runner may have typed a new request without pressing Loop).
+    if text:
+        end_address = said.get("end_place") or ""
+    else:
+        end_address = ((body.get("end") or {}).get("address") or "").strip()
+    if end_address:
+        kwargs["end_name"], *end_point = ai._end_point(end_address, use_llm=use_llm)
+        kwargs["end"] = tuple(end_point)
+    elif not said.get("distance_km"):
         try:
             kwargs["km"] = float(body.get("distance_km") or 5)
         except (TypeError, ValueError):
@@ -506,12 +579,15 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     req = result["request"]
     end_at_track = bool(prefs.get("end_at_track")) or bool(said.get("end_at_track"))
     warnings = notes + result["warnings"]
-    if end_at_track and not any("track" in w.lower() for w in warnings):
+    if end_at_track and not req["end"] and not any("track" in w.lower() for w in warnings):
         warnings.append("Ending at a running track isn't supported yet, so this is a loop.")
     return {
         "request": {
             "text": text,
             "start": {"address": req["start_name"], "lat": req["start"][0], "lng": req["start"][1]},
+            # null for a loop; for A to B the end, and distance_km is then the route's length.
+            "end": ({"address": req["end_name"], "lat": req["end"][0], "lng": req["end"][1]}
+                    if req["end"] else None),
             "distance_km": req["km"],
             "mode": "night" if req["mode"] == "dark" else req["mode"],
             "time": req["when"],
@@ -520,8 +596,9 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         },
         "route": ours,
         "shortest": short,
-        # Up to 2 more loops, same shape as route, each sharing at most half its blocks with
-        # route and with each other (router.distinct_alternatives). [] when none qualify.
+        # Up to 2 more loops (or A-to-B routes), same shape as route, each sharing at most half
+        # its blocks with route and with each other (router.distinct_alternatives, or
+        # router.alternative_paths for A to B). [] when none qualify.
         "alternatives": others,
         "comparison": {
             "crashes_avoided": max(0, short["crashes_passed"] - ours["crashes_passed"]),

@@ -872,3 +872,130 @@ def test_preload_failure_keeps_area_mode(monkeypatch):
     monkeypatch.setattr(planner, "_load_borough", broken)
     planner.preload_boroughs(["Manhattan"])  # logs and carries on
     assert planner._boroughs == {}
+
+
+# ---------- A to B: a route to an end point instead of a loop ----------
+END = ("Test End (Street 1 at Avenue 14)", 40.7128, -73.9995)  # the grid's far corner from BMCC
+
+
+def _post(client, end_address, **extra):
+    request = {"start": {"address": "BMCC"}, "end": {"address": end_address} if end_address else None,
+               "distance_km": 5, "mode": "day", "hour": 12, **extra}
+    return client.post("/plan?ai=false", json=request)
+
+
+@pytest.fixture
+def app_client(monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setenv("RTB_SYNTHETIC", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    from rtb.api import app
+    with TestClient(app) as client:
+        yield client
+
+
+def _meters(a, b):
+    from rtb.planner import straight_m
+    return straight_m(tuple(a), tuple(b))
+
+
+def test_route_to_an_end_point(app_client, monkeypatch):
+    monkeypatch.setattr(ai, "geocode", lambda place, use_llm=True: END)
+    r = _post(app_client, "test end")
+    assert r.status_code == 200, r.text
+    plan = r.json()
+    req = plan["request"]
+    assert req["end"]["address"] == END[0] and (req["end"]["lat"], req["end"]["lng"]) == END[1:]
+    start = (req["start"]["lat"], req["start"]["lng"])
+    for route in (plan["route"], plan["shortest"], *plan["alternatives"]):
+        assert _meters(route["coordinates"][0], start) < 150      # one way: from the start...
+        assert _meters(route["coordinates"][-1], END[1:]) < 150   # ...to the end, not back
+    # The two places set the length (distance_km 5 was ignored), and the plain route is the
+    # shortest one between them; ours is no riskier.
+    assert req["distance_km"] == pytest.approx(plan["route"]["length_m"] / 1000, abs=0.01)
+    assert plan["shortest"]["length_m"] <= plan["route"]["length_m"]
+    assert plan["route"]["risk"]["score"] <= plan["shortest"]["risk"]["score"]
+    assert len(plan["alternatives"]) <= 2
+    text = plan["explanation"]
+    assert "route from BMCC" in text and END[0] in text and "loop" not in text
+    assert not any("track" in w.lower() for w in plan["warnings"])
+
+
+def test_a_loop_has_no_end(app_client):
+    plan = _post(app_client, None).json()
+    assert plan["request"]["end"] is None and plan["request"]["distance_km"] == 5
+    first, last = plan["route"]["coordinates"][0], plan["route"]["coordinates"][-1]
+    assert _meters(first, last) < 150
+
+
+@pytest.mark.parametrize("found, message", [
+    (("Next door", 40.7181, -74.0118), "Press Loop"),             # a few meters from BMCC
+    (("Coney Island", 40.5749, -73.9859), "13 km"),               # 15 km away
+    (("Off the map", 40.7290, -74.0080), "Couldn't connect"),     # 1 km past the loaded streets
+    (None, "Couldn't find 'nowhere special'"),                     # the search found nothing
+])
+def test_bad_end_points_are_explained(app_client, monkeypatch, found, message):
+    monkeypatch.setattr(ai, "geocode", lambda place, use_llm=True: found)
+    r = _post(app_client, "nowhere special")
+    assert r.status_code == 422 and message in r.json()["error"]
+
+
+def test_an_end_point_never_falls_back_to_bmcc(monkeypatch):
+    def offline(place, use_llm=True):
+        raise ConnectionError("no internet")
+    monkeypatch.setattr(ai, "geocode", offline)
+    with pytest.raises(ValueError, match="end address right now"):
+        ai._end_point("prospect park")
+    assert ai._end_point("BMCC")[0].startswith("BMCC")  # known places need no search
+
+
+def test_alternative_routes_to_an_end_are_really_different(model, city):
+    from rtb.router import alternative_paths, safest_path
+    g = StreetGraph(city)
+    risk = model.risk(12, mode="day")
+    a, b = (40.7125, -74.0155), (40.7195, -73.9990)
+    best = safest_path(g, a, b, risk, 1.0)
+    alts = alternative_paths(g, a, b, risk, best)
+    assert alts, "a grid has more than one good way across"
+    offered = [set(best.segment_ids)]
+    for r in alts:
+        blocks = set(r.segment_ids)
+        assert all(len(blocks & o) / min(len(blocks), len(o)) <= 0.5 for o in offered)
+        assert r.length_m <= 1.3 * best.length_m
+        offered.append(blocks)
+
+
+def test_rules_explanation_says_route_for_a_to_b():
+    facts = {"route_km": 2.1, "start": "BMCC", "end": "Pier 25", "minutes_at_6_min_per_km": 13,
+             "risk_reduction_pct": 30, "crash_hotspots_avoided": 1,
+             "plain_route_people_hurt_near_this_hour": 0, "route_people_hurt_near_this_hour": 0,
+             "dark": False}
+    text = ai._rules_explain(facts)
+    assert text.startswith("This 2.1 km route from BMCC to Pier 25") and "loop" not in text
+    assert "loop from BMCC" in ai._rules_explain({**facts, "end": None})
+
+
+@pytest.mark.parametrize("text, start, end", [
+    ("5k loop from Washington Square Park tonight", "washington square park", None),
+    ("from BMCC to Tompkins Square Park at 7pm", "bmcc", "tompkins square park"),
+    ("3 miles from union square ending at the high line", "union square", "the high line"),
+    ("finish at chelsea piers, start at bmcc", "bmcc", "chelsea piers"),
+    ("desde BMCC hasta Central Park esta noche", "bmcc", "central park"),
+    ("up to 5k close to home from BMCC", "bmcc", None),            # "to" alone is no end
+    ("5k from BMCC and finish at a running track", "bmcc", None),  # the track wish, no address
+])
+def test_words_name_an_end_point_or_mean_a_loop(text, start, end):
+    r = ai._rules_parse(text)
+    assert (r["start_place"], r["end_place"]) == (start, end)
+    assert r["prefer_parks"] is False  # a park that is only the start or end is no park wish
+
+
+def test_plain_english_is_a_loop_unless_it_names_an_end(app_client, monkeypatch):
+    monkeypatch.setattr(ai, "geocode", lambda place, use_llm=True: END)
+    # The end box is still filled in, but the words name no end: a loop.
+    loop = _post(app_client, "test end", text="2k loop from BMCC").json()
+    assert loop["request"]["end"] is None and loop["request"]["distance_km"] == 2
+    # Words that name an end plan A to B, even with the end box empty.
+    to_b = _post(app_client, None, text="from BMCC to test end").json()
+    assert to_b["request"]["end"]["address"] == END[0]
+    assert _meters(to_b["route"]["coordinates"][-1], END[1:]) < 150

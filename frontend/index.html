@@ -47,7 +47,7 @@
         <label for="ask" class="section-title">Ask in plain English</label>
         <textarea id="ask" rows="3"
                   placeholder="e.g. A 5K loop from Washington Square Park tonight, through parks if possible"></textarea>
-        <p class="hint">If you type here, distance and time come from your words. The form below updates to match.</p>
+        <p class="hint">Your words win over the form below.</p>
       </section>
 
       <section>
@@ -57,14 +57,28 @@
           <div class="start-field">
             <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place"
                    role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="start-suggestions">
-            <ul id="start-suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
+            <ul id="start-suggestions" class="suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
           </div>
           <button type="button" id="use-location" class="field-btn">Use my location</button>
         </div>
         <p id="start-note" class="field-note" role="status" hidden></p>
+        <!-- A loop by default; "Select an end point" swaps in an end address (ui.js, "Loop or A to B"). -->
+        <button type="button" id="end-toggle" class="field-btn wide-btn">Select an end point</button>
       </section>
 
-      <section>
+      <section id="end-section" hidden>
+        <label for="end" class="section-title">End address</label>
+        <div class="start-row">
+          <div class="start-field">
+            <input id="end" type="text" placeholder="Where the run finishes"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="end-suggestions">
+            <ul id="end-suggestions" class="suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
+          </div>
+          <button type="button" id="loop-btn" class="field-btn">Loop</button>
+        </div>
+      </section>
+
+      <section id="distance-section">
         <span class="section-title" id="distance-label">Distance</span>
         <div id="distances" class="segmented" role="radiogroup" aria-labelledby="distance-label">
           <button type="button" data-km="3" role="radio" aria-checked="false">3K</button>
@@ -101,7 +115,7 @@
         <div id="time-card" class="map-card">
           <label for="hour" class="time-label">Run at <strong id="hour-value">–</strong></label>
           <input type="range" id="hour" min="0" max="23" step="1" value="12" aria-describedby="hour-insight">
-          <p id="hour-insight">Drag to plan the same loop for another hour.</p>
+          <p id="hour-insight">Drag to plan the same route for another hour.</p>
         </div>
         <div id="map-loading" role="status" hidden>
           <span class="spinner" aria-hidden="true"></span>Finding a safer route…
@@ -109,7 +123,7 @@
         <div id="map-legend" class="map-card">
           <button type="button" id="legend-toggle" class="legend-toggle" aria-expanded="false">Legend</button>
           <div class="legend-row"><span class="line route"></span>Your route</div>
-          <div class="legend-row"><span class="line shortest"></span>Shortest loop</div>
+          <div class="legend-row"><span class="line shortest"></span>Shortest route</div>
           <div class="legend-row" id="status-crashes"><span class="swatch crashes"></span><span class="legend-text">Injury crashes: <span class="value">waiting…</span></span></div>
           <div class="legend-row" id="status-lights"><span class="swatch lights"></span><span class="legend-text">Streetlight complaints: <span class="value">waiting…</span></span></div>
           <div class="legend-row" id="status-crime"><span class="swatch crime"></span><span class="legend-text">Violent-crime reports: <span class="value">waiting…</span></span></div>
@@ -196,7 +210,7 @@
         </section>
 
         <section>
-          <p class="section-title">Compared with the shortest loop</p>
+          <p class="section-title">Compared with the shortest route</p>
           <table id="comparison">
             <thead><tr><th></th><th>This route</th><th>Shortest</th></tr></thead>
             <tbody>

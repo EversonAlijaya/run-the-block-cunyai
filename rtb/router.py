@@ -223,3 +223,38 @@ def safest_path(g: StreetGraph, start: tuple[float, float], end: tuple[float, fl
     s = g.nearest_node(*g.to_xy(*start))
     t = g.nearest_node(*g.to_xy(*end), exclude={s})
     return _to_route(g, _leg(g, s, t, risk_d, safety, set()), risk_d, bearing=float("nan"), safety=safety)
+
+
+ALT_MAX_LONGER = 1.3  # an alternative A-to-B route is at most 30% longer than the best one
+
+
+def alternative_paths(g: StreetGraph, start: tuple[float, float], end: tuple[float, float],
+                      risk: pd.Series, best: Route, safety: float = 1.0, k: int = 2,
+                      max_shared: float = MAX_SHARED, max_longer: float = ALT_MAX_LONGER,
+                      same_block=None) -> list[Route]:
+    """Up to k more routes from start to end, each mostly on other blocks (the A-to-B
+    counterpart of distinct_alternatives). The blocks of routes already found cost
+    REUSE_PENALTY times more, so the next cheapest path goes around them; a path that still
+    shares more than `max_shared` of its blocks with one already offered is skipped, and the
+    search stops at a path more than `max_longer` times the best one's length."""
+    key = same_block or (lambda sid: sid)
+    risk_d = risk.to_dict()
+    s = g.nearest_node(*g.to_xy(*start))
+    t = g.nearest_node(*g.to_xy(*end), exclude={s})
+    picked = [(best, {key(sid) for sid in best.segment_ids})]
+    used = set(best.segment_ids)
+    for _ in range(2 * k):  # a detour can come back too close to one offered: try a few times
+        if len(picked) > k:
+            break
+        try:
+            r = _to_route(g, _leg(g, s, t, risk_d, safety, used), risk_d, float("nan"), safety)
+        except nx.NetworkXNoPath:
+            break
+        if r.length_m > max_longer * best.length_m:
+            break
+        used |= set(r.segment_ids)
+        b = {key(sid) for sid in r.segment_ids}
+        if not b or any(len(b & pb) / min(len(b), len(pb)) > max_shared for _, pb in picked):
+            continue
+        picked.append((r, b))
+    return [r for r, _ in picked[1:]]

@@ -43,6 +43,8 @@ Runners use this in one hand while moving, so the map fills the screen:
   bar shows the summary. If the planner answers with an error, the form comes back with
   the message.
 - **Follow me** is a large button by the thumb, and its readout runs across the top of the map.
+- **Recenter** (under Dark mode, on every screen size) zooms back to the whole route after
+  panning or zooming away; before the first route it goes back to the view the page opened with.
 - The legend starts as a small **Legend** button so it doesn't cover the route. Loading errors
   still show.
 - Buttons and boxes are at least 44 px tall, and text boxes use 16 px text so iPhones don't

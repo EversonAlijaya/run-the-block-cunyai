@@ -438,7 +438,7 @@ textarea:focus, input:focus, button:focus-visible {
 .limits ul { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }
 
-/* ---------- Buttons on the map: dark mode, Follow me ---------- */
+/* ---------- Buttons on the map: dark mode, Recenter, Follow me ---------- */
 .map-tools {
   position: absolute;
   z-index: 1000;
@@ -648,7 +648,10 @@ textarea:focus, input:focus, button:focus-visible {
   /* On the map: Follow me by the thumb, its readout across the top, the legend out of the way. */
   .map-tools { display: contents; }
   .map-tools > * { position: absolute; z-index: 1000; }
-  #theme-toggle { top: 64px; right: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  #theme-toggle,
+  #recenter { right: 10px; min-height: 40px; padding: 0 12px; font-size: 13px; }
+  #theme-toggle { top: 64px; }
+  #recenter { top: 112px; }
   #follow {
     right: 12px;
     bottom: 30px;                              /* clear of the map's credit line */

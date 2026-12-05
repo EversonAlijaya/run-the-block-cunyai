@@ -65,6 +65,21 @@
   // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
   window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
 
+  // The view the page opened with: Recenter goes back to it until a route is drawn.
+  const homeView = { center: map.getCenter(), zoom: map.getZoom() };
+
+  // Fit the map to the route, and the dashed shortest loop when there is one.
+  function showRoute() {
+    if (!map.hasLayer(routeGroup) || !routeLine.getLatLngs().length) {
+      map.setView(homeView.center, homeView.zoom, { animate: true });
+      return;
+    }
+    const bounds = routeLine.getBounds();
+    if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both loops
+    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+  }
+  $("#recenter").addEventListener("click", showRoute);
+
   function drawPlan(plan) {
     shortestLine.setLatLngs(plan.shortest ? plan.shortest.coordinates : []);
     routeCasing.setLatLngs(plan.route.coordinates);
@@ -77,9 +92,7 @@
       if (!map.hasLayer(layer)) layer.addTo(map);
     }
     routeGroup.eachLayer((l) => l.bringToFront());
-    const bounds = routeLine.getBounds();
-    if (plan.shortest) bounds.extend(shortestLine.getBounds()); // show both loops
-    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+    showRoute();
   }
 
   // ---------- Reading and setting the controls ----------

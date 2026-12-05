@@ -26,38 +26,39 @@
   --box-bg: #eef7f3;
   --box-border: #cfe8dd;
   --limits-bg: #f6f7f9;
-  --map-bg: #dddddd;
-  --basemap-filter: grayscale(100%) brightness(1.05) contrast(0.9);
-  color-scheme: light dark; /* native controls and scrollbars follow the theme too */
+  --map-bg: #e8e6e1;
+  --basemap-filter: none; /* light mode shows the colourful basemap as it is */
+  --me: #1a73e8; /* the runner's live position ("Follow me") */
+  color-scheme: light; /* native controls and scrollbars follow the theme too */
 }
 
-/* Dark mode follows each device's own setting (system, browser or phone), and switches live
-   when that setting changes. Brand colours stay; surfaces, text and the map go dark. */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --header: #0b0f12;
-    --ink: #e6eaee;
-    --muted: #9aa5af;
-    --line: #2a333b;
-    --panel: #161c21;
-    --page: #0f1418;
-    --route-text: #20C08A;
-    --field-bg: #0f1418;
-    --field-border: #36414a;
-    --seg-on-bg: #e6eaee;
-    --seg-on-ink: #141a1f;
-    --warn-bg: #2b2110;
-    --error-bg: #301616;
-    --card-bg: rgba(22, 28, 33, 0.95);
-    --shortest: #adb5bd;
-    --bar-track: #262f36;
-    --box-bg: #10241c;
-    --box-border: #1f4636;
-    --limits-bg: #12181d;
-    --map-bg: #1a1f24;
-    /* Grey map turned dark: light roads and labels on a dark ground. */
-    --basemap-filter: grayscale(100%) invert(100%) brightness(0.9) contrast(0.85);
-  }
+/* Dark mode is a choice: the "Dark mode" button on the map sets data-theme="dark" on <html>
+   (app.js) and the browser remembers it. Brand colours stay; surfaces, text and the map go dark. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --me: #5aa2ff;
+  --header: #0b0f12;
+  --ink: #e6eaee;
+  --muted: #9aa5af;
+  --line: #2a333b;
+  --panel: #161c21;
+  --page: #0f1418;
+  --route-text: #20C08A;
+  --field-bg: #0f1418;
+  --field-border: #36414a;
+  --seg-on-bg: #e6eaee;
+  --seg-on-ink: #141a1f;
+  --warn-bg: #2b2110;
+  --error-bg: #301616;
+  --card-bg: rgba(22, 28, 33, 0.95);
+  --shortest: #adb5bd;
+  --bar-track: #262f36;
+  --box-bg: #10241c;
+  --box-border: #1f4636;
+  --limits-bg: #12181d;
+  --map-bg: #1a1f24;
+  /* Grey map turned dark: light roads and labels on a dark ground. */
+  --basemap-filter: grayscale(100%) invert(100%) brightness(0.9) contrast(0.85);
 }
 
 * { box-sizing: border-box; }
@@ -248,7 +249,7 @@ textarea:focus, input:focus, button:focus-visible {
 #map-warnings li { margin: 2px 0; }
 #map { position: absolute; inset: 0; }
 
-/* Grayscale basemap so the route and heat colours stand out. */
+/* The basemap is colourful in light mode; dark mode turns it grey and dark with a filter. */
 .basemap { filter: var(--basemap-filter); }
 .leaflet-container { background: var(--map-bg); }
 /* Heat layers stay in the background, under the route. */
@@ -347,20 +348,75 @@ textarea:focus, input:focus, button:focus-visible {
 .limits ul { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }
 
-/* ---------- Leaflet's own controls in dark mode ---------- */
-@media (prefers-color-scheme: dark) {
-  .leaflet-bar a, .leaflet-bar a:hover, .leaflet-control-layers {
-    background: var(--panel);
-    color: var(--ink);
-    border-color: var(--line);
-  }
-  .leaflet-bar a.leaflet-disabled { background: var(--panel); color: var(--muted); }
-  .leaflet-control-layers-toggle { filter: invert(1); background-color: transparent; }
-  .leaflet-control-layers-separator { border-top-color: var(--line); }
-  .leaflet-container .leaflet-control-attribution { background: rgba(22, 28, 33, 0.8); color: var(--muted); }
-  .leaflet-container .leaflet-control-attribution a { color: #8ab4f8; }
-  .leaflet-heatmap-layer { opacity: 0.85; }
+/* ---------- Buttons on the map: dark mode, Follow me ---------- */
+.map-tools {
+  position: absolute;
+  z-index: 1000;
+  top: 64px; /* under Leaflet's layers button */
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: none; /* only the buttons take clicks, not the gaps */
 }
+.map-tools > * { pointer-events: auto; }
+.map-btn {
+  min-height: 44px; /* big enough for a thumb */
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  background: var(--card-bg);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.map-btn:hover { filter: brightness(0.97); }
+#follow[data-state="following"] { background: var(--me); border-color: var(--me); color: #fff; }
+#follow[data-state="paused"] { border-color: var(--me); color: var(--me); }
+#follow-status {
+  max-width: 230px;
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: var(--radius);
+  background: var(--card-bg);
+  box-shadow: 0 1px 6px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+}
+#follow-status[hidden] { display: none; }
+#follow-status.error { border-left: 3px solid var(--heat); }
+
+/* The runner's live position. */
+.me-dot {
+  width: 18px; height: 18px;
+  border: 3px solid #fff;
+  border-radius: 50%;
+  background: var(--me);
+  box-shadow: 0 0 0 0 var(--me), 0 1px 4px rgba(0, 0, 0, 0.5);
+  animation: me-pulse 2s ease-out infinite;
+}
+@keyframes me-pulse {
+  from { box-shadow: 0 0 0 0 rgba(26, 115, 232, 0.5), 0 1px 4px rgba(0, 0, 0, 0.5); }
+  to { box-shadow: 0 0 0 14px rgba(26, 115, 232, 0), 0 1px 4px rgba(0, 0, 0, 0.5); }
+}
+@media (prefers-reduced-motion: reduce) { .me-dot { animation: none; } }
+
+/* ---------- Leaflet's own controls in dark mode ---------- */
+[data-theme="dark"] .leaflet-bar a,
+[data-theme="dark"] .leaflet-bar a:hover,
+[data-theme="dark"] .leaflet-control-layers {
+  background: var(--panel);
+  color: var(--ink);
+  border-color: var(--line);
+}
+[data-theme="dark"] .leaflet-bar a.leaflet-disabled { background: var(--panel); color: var(--muted); }
+[data-theme="dark"] .leaflet-control-layers-toggle { filter: invert(1); background-color: transparent; }
+[data-theme="dark"] .leaflet-control-layers-separator { border-top-color: var(--line); }
+[data-theme="dark"] .leaflet-container .leaflet-control-attribution { background: rgba(22, 28, 33, 0.8); color: var(--muted); }
+[data-theme="dark"] .leaflet-container .leaflet-control-attribution a { color: #8ab4f8; }
+[data-theme="dark"] .leaflet-heatmap-layer { opacity: 0.85; }
 
 /* ---------- Small screens: stack the columns ---------- */
 @media (max-width: 960px) {

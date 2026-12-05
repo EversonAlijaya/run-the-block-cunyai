@@ -3,10 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Light or dark follows the device's setting (style.css). -->
-  <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#141A1F" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0b0f12" media="(prefers-color-scheme: dark)">
+  <!-- Light by default; the "Dark mode" button on the map switches, and the choice is remembered. -->
+  <meta name="theme-color" content="#141A1F">
+  <script>
+    // Before the page paints, so a remembered dark mode doesn't flash light first.
+    try { if (localStorage.getItem("rtb-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) {}
+  </script>
   <title>Run the Block</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
         integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
@@ -81,6 +83,11 @@
           <div class="legend-row" id="status-lights"><span class="swatch lights"></span>Streetlight complaints: <span class="value">waiting…</span></div>
           <div class="legend-row" id="status-crime"><span class="swatch crime"></span>Violent-crime reports: <span class="value">waiting…</span></div>
           <p id="message" hidden></p>
+        </div>
+        <div class="map-tools">
+          <button type="button" id="theme-toggle" class="map-btn" aria-pressed="false">Dark mode</button>
+          <button type="button" id="follow" class="map-btn" data-state="off" aria-pressed="false">Follow me</button>
+          <p id="follow-status" role="status" hidden></p>
         </div>
       </div>
       <ul id="map-warnings" hidden></ul>
@@ -168,5 +175,6 @@
   <script src="app.js"></script>
   <script src="plan.js"></script>
   <script src="ui.js"></script>
+  <script src="follow.js"></script>
 </body>
 </html>

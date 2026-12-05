@@ -86,7 +86,6 @@ def plan_route(
     mode: str | None = Query(None, pattern="^(day|dark|heat)$", description="default: from the time"),
     avoid_busy: bool | None = None,
     prefer_parks: bool | None = None,
-    avoid_crime: bool | None = Query(None, description="true = also avoid reported violent crime"),
     ai: bool = Query(True, description="false = rules only, no AI calls"),
 ) -> dict:
     if (lat is None) != (lon is None):
@@ -98,7 +97,6 @@ def plan_route(
     try:
         return plan(text, start=(lat, lon) if lat is not None else None, km=km, miles=miles,
                     when=when, mode=mode, avoid_busy=avoid_busy, prefer_parks=prefer_parks,
-                    avoid_crime=avoid_crime,
                     use_llm=ai)
     except ValueError as error:  # e.g. start point outside the loaded streets
         raise HTTPException(422, str(error)) from error
@@ -114,7 +112,6 @@ class PreferencesIn(BaseModel):
     avoid_busy_roads: bool = False
     prefer_parks: bool = False
     end_at_track: bool = False
-    avoid_crime: bool = False
 
 
 class PlanIn(BaseModel):

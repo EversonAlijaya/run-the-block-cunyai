@@ -114,8 +114,12 @@ shape; the page doesn't use it.
       "layers": {
         "crash":    { "value": 0.2,  "count": 2 },
         "lighting": { "value": 0.81, "count": 19 },
+        "crime":    { "value": 0.33, "count": 4 },
         "heat": null
-      }
+      },
+      "counted": ["crash", "lighting", "crime"],
+      "weights": { "crash": 1.0, "lighting": 1.0, "crime": 0.5, "park_bonus": -0.1 },
+      "crime_severity": { "MURDER & NON-NEGL. MANSLAUGHTER": 3.0, "ROBBERY": 1.0, "...": "..." }
     },
     "crashes_passed": 2,
     "streetlight_complaints_passed": 19,
@@ -135,7 +139,13 @@ shape; the page doesn't use it.
   against the streets loaded around the start (guide Step 12): 0 = fewest reported problems.
   `heat` is `null` until heat data is loaded. Layers the mode doesn't use are greyed out.
 - `crashes_passed` / `count`: crashes that hurt a pedestrian or cyclist (and 311 streetlight
-  complaints) on the streets the loop uses, each street counted once.
+  complaints, and violent-crime reports) on the streets the loop uses, each street counted once.
+  The page divides the crime count by the loop's length for "reports per km".
+- `weights`: how much each layer counted for this plan (`MODES` in `rtb/risk.py`: crime is
+  x0.25 in daytime and x0.5 after dark; `crime` is `null` where no crime data is loaded,
+  `park_bonus` is doubled with Prefer parks). The "How this route is weighted" section shows them, so the page never
+  repeats numbers that live in `risk.py`. `crime_severity` is how much each NYPD offense counts
+  (`CRIME_SEVERITY`), shown under "How reported crime counts".
 - `explanation` fills "Why this route"; `warnings` go in the strip under the map.
 
 **Errors:** a non-200 with `{ "error": "..." }`, shown under the button (for example a start

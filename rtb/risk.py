@@ -15,9 +15,10 @@ How it works (this is what to say in the pitch and the design doc):
 5. Night mode. After dark, 311 streetlight complaints per 100 m are added, also shrunk.
    Reported violent crime (NYPD complaints of robbery, assault, sex crimes and murder in
    outdoor public places) is added too, per 100 m, shrunk, and by hour like crashes. It counts
-   at half weight after dark, and in any mode when the runner asks to avoid crime. It stays
-   light on purpose: complaints are higher where police patrol more, so they partly measure
-   policing, not only danger.
+   x0.25 in daytime and x0.5 after dark: per hour, violent crime is as common in daylight as in
+   the dark, but busier daytime streets mean less risk for each runner. It stays below crashes
+   on purpose: the crash data is about pedestrians and cyclists, while crime reports cover
+   everyone outdoors and are higher where police patrol more.
 6. Sidewalks and paths. Crashes are only matched to streets, so a footpath next to or across
    a street takes that street's risk. Paths away from streets (parks, greenways) have no car
    traffic: low crash risk, but in the dark they count as poorly lit.
@@ -58,21 +59,20 @@ CRIME_SEVERITY = {
     "ASSAULT 3 & RELATED OFFENSES": 0.5,
 }
 CARFREE_CRIME_INDEX = 1.0      # paths away from streets have no crime matched to them: assume average
-AVOID_CRIME_EXTRA = 0.5        # added to the mode's crime weight when the runner asks to avoid crime
 
 # Step 16 of the build guide: how much each layer counts in each mode (team's starting guesses).
 # risk = crash x crash_index + lighting x light_index + heat x heat_index, plus the park bonus
 # on car-free paths. Change them here; scripts/compare_modes.py tests other versions.
 MODES = {
-    "day":  {"crash": 1.0, "lighting": 0.0, "crime": 0.0, "heat": 0.0, "park_bonus": -0.3},
+    "day":  {"crash": 1.0, "lighting": 0.0, "crime": 0.25, "heat": 0.0, "park_bonus": -0.3},
     "dark": {"crash": 1.0, "lighting": 1.0, "crime": 0.5, "heat": 0.0, "park_bonus": -0.1},
     "heat": {"crash": 0.8, "lighting": 0.0, "crime": 0.0, "heat": 1.0, "park_bonus": -0.3},
 }
 
 
-def crime_weight(mode: str, avoid_crime: bool = False) -> float:
+def crime_weight(mode: str) -> float:
     """How much reported crime counts in this mode (0 = not at all)."""
-    return MODES[mode].get("crime", 0.0) + (AVOID_CRIME_EXTRA if avoid_crime else 0.0)
+    return MODES[mode].get("crime", 0.0)
 MIN_RISK = 0.05                # a block never costs less than its plain length
 
 
@@ -244,16 +244,16 @@ class RiskModel:
         return dict(zip(joined["segment_id_path"], joined["segment_id_street"]))
 
     def risk(self, hour: float, dark: bool | None = None, mode: str | None = None,
-             prefer_parks: bool = False, avoid_crime: bool = False) -> pd.Series:
+             prefer_parks: bool = False) -> pd.Series:
         """Risk per segment for this hour and mode ("day", "dark", "heat"; default from `dark`).
         Crash part ~1.0 = average block at that hour; lighting adds ~1.0 more after dark, and
-        reported crime ~0.5 more (or when the runner asks to avoid crime)."""
+        reported crime x0.5 (x0.25 in daytime)."""
         mode = mode or ("dark" if dark else "day")
         w = MODES[mode]
         h = int(round(hour)) % 24
         r = w["crash"] * self.crash_index[h] + w["lighting"] * self.light_index
         if getattr(self, "has_crime", False):
-            r = r + crime_weight(mode, avoid_crime) * self.crime_index[h]
+            r = r + crime_weight(mode) * self.crime_index[h]
         # Heat layer (stretch): no heat data loaded yet, so w["heat"] has nothing to multiply.
         bonus = w["park_bonus"] * (2 if prefer_parks else 1)
         r = r + bonus * self.carfree.astype(float)

@@ -343,6 +343,43 @@ textarea:focus, input:focus, button:focus-visible {
 #comparison thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
 #comparison td:nth-child(2) { font-weight: 700; color: var(--route-text); }
 
+/* How this route is weighted: one row per layer, with the weight and a small bar (max x1.5). */
+#weights { list-style: none; margin: 0; padding: 0; }
+.weight-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: "name value" "bar bar";
+  gap: 2px 8px;
+  margin: 8px 0;
+}
+.weight-row.unused { opacity: 0.45; }
+.weight-name { grid-area: name; font-weight: 600; }
+.weight-value { grid-area: value; color: var(--muted); font-size: 12px; text-align: right; }
+.weight-row:not(.unused) .weight-value { color: var(--ink); font-weight: 700; font-size: 14px; }
+.weight-row.bonus .weight-value { color: var(--route-text); font-size: 12px; font-weight: 600; }
+.weight-bar {
+  grid-area: bar;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bar-track);
+  overflow: hidden;
+}
+.weight-bar .fill { display: block; height: 100%; width: 0; border-radius: 999px; transition: width 0.3s; }
+.weight-row[data-layer="crash"] .fill { background: var(--crash); }
+.weight-row[data-layer="lighting"] .fill { background: var(--night); }
+.weight-row[data-layer="crime"] .fill { background: var(--crime); }
+#weights-formula { margin-top: 8px; }
+
+#crime-weights { margin-top: 10px; }
+#crime-weights summary { cursor: pointer; font-weight: 600; color: var(--crime); }
+@media (prefers-color-scheme: dark) { #crime-weights summary { color: #da77f2; } }
+#crime-severity { width: 100%; border-collapse: collapse; margin: 8px 0; }
+#crime-severity th, #crime-severity td { padding: 4px; border-bottom: 1px solid var(--line); text-align: right; }
+#crime-severity th:first-child, #crime-severity tbody th { text-align: left; font-weight: 500; }
+#crime-severity thead th { font-size: 12px; color: var(--muted); font-weight: 600; }
+#crime-weights ul { margin: 0; padding-left: 18px; color: var(--muted); }
+#crime-weights li { margin: 4px 0; }
+
 .limits { background: var(--limits-bg); border-color: var(--line); }
 .limits ul { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }

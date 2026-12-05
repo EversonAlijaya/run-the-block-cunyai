@@ -362,6 +362,10 @@ def test_post_plan_matches_the_app_contract(monkeypatch):
                 assert 0 <= layers[name]["value"] <= 1 and layers[name]["count"] >= 0
             assert route["crashes_passed"] == layers["crash"]["count"]
             assert route["minutes"] > 0 and route["length_m"] > 0
+            weights = route["risk"]["weights"]                       # night mode
+            assert weights["crash"] == 1.0 and weights["lighting"] == 1.0
+            assert weights["crime"] == 0.5 and weights["park_bonus"] == -0.1
+            assert route["risk"]["crime_severity"]["ROBBERY"] == 1.0
         cmp = plan["comparison"]
         assert cmp["score_difference"] == plan["shortest"]["risk"]["score"] - plan["route"]["risk"]["score"]
         assert cmp["extra_m"] == plan["route"]["length_m"] - plan["shortest"]["length_m"]
@@ -490,15 +494,16 @@ def test_start_names_are_whole_words_and_tidy():
     assert ai.tidy_label("BMCC") == "BMCC"
 
 
-# ---------- reported violent crime: light, after dark, or when the runner asks ----------
-def test_crime_counts_only_after_dark_or_when_asked(model, city):
+# ---------- reported violent crime: x0.25 by day, x0.5 after dark, set by the mode ----------
+def test_crime_counts_by_mode(model, city):
+    from rtb.risk import crime_weight
     seg = city.segments.set_index("segment_id")
     street2 = (seg["name"] == "Street 2").to_numpy()
     assert model.has_crime and model.crime_index[23][street2].mean() > 2  # the crime street stands out
+    assert crime_weight("day") == 0.25 and crime_weight("dark") == 0.5
     day = model.risk(23, mode="day")
-    assert np.allclose(day, model.risk(23, mode="day", avoid_crime=False))
-    day_asked = model.risk(23, mode="day", avoid_crime=True)
-    assert (day_asked[street2] > day[street2]).all()           # asking turns crime on in daytime
+    crash_only = (model.crash_index[23] - 0.3 * model.carfree).clip(lower=0.05)
+    assert (day[street2] > crash_only[street2]).all()           # crime counts in daytime too
     dark_lights_only = (model.crash_index[23] + model.light_index).clip(lower=0.05)
     assert model.risk(23, mode="dark")[street2].mean() > dark_lights_only[street2].mean()
 
@@ -507,7 +512,7 @@ def test_city_without_crime_data_still_plans(city):
     no_crime = CityData(city.segments, city.crashes, city.lights, "test", city.tracks)
     m = RiskModel().fit(no_crime)
     assert not m.has_crime and (m.crime_reports == 0).all()
-    assert np.allclose(m.risk(22, mode="dark", avoid_crime=True),
+    assert np.allclose(m.risk(22, mode="dark"),
                        (m.crash_index[22] + m.light_index - 0.1 * m.carfree).clip(lower=0.05))
 
 
@@ -522,20 +527,23 @@ def test_app_reports_the_crime_layer_and_what_counted(monkeypatch):
     with TestClient(app) as client:
         night = client.post("/plan?ai=false", json={**base, "mode": "night"}).json()
         day = client.post("/plan?ai=false", json={**base, "mode": "day"}).json()
-        asked = client.post("/plan?ai=false", json={**base, "mode": "day",
-                                                     "preferences": {"avoid_crime": True}}).json()
+        # An older page may still send avoid_crime: it's ignored, not an error.
+        old_page = client.post("/plan?ai=false", json={**base, "mode": "day",
+                                                        "preferences": {"avoid_crime": True}})
     crime = night["route"]["risk"]["layers"]["crime"]
     assert 0 <= crime["value"] <= 1 and crime["count"] >= 0
     assert night["route"]["risk"]["counted"] == ["crash", "lighting", "crime"]
-    assert day["route"]["risk"]["counted"] == ["crash"]
-    assert asked["route"]["risk"]["counted"] == ["crash", "crime"]
-    assert asked["request"]["preferences"]["avoid_crime"] is True
-    for plan in (night, day, asked):
+    assert day["route"]["risk"]["counted"] == ["crash", "crime"]
+    assert day["route"]["risk"]["weights"]["crime"] == 0.25
+    assert night["route"]["risk"]["weights"]["crime"] == 0.5
+    assert old_page.status_code == 200
+    assert old_page.json()["route"]["risk"]["weights"]["crime"] == 0.25
+    assert "avoid_crime" not in old_page.json()["request"]["preferences"]
+    for plan in (night, day):
         text = plan["explanation"].lower()
         assert "dangerous" not in text and "safe" not in text.replace("safer", "")
 
 
-def test_rules_hear_a_crime_worry():
-    assert ai._rules_parse("5k from BMCC tonight, avoid muggings")["avoid_crime"] is True
-    assert ai._rules_parse("3 miles avoiding sketchy areas")["avoid_crime"] is True
-    assert ai._rules_parse("5k loop avoid busy roads")["avoid_crime"] is False
+def test_crime_worries_in_text_dont_change_the_settings():
+    # Crime's weight is set by the mode alone, so the parser has no crime setting.
+    assert "avoid_crime" not in ai._rules_parse("5k from BMCC tonight, avoid muggings")

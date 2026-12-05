@@ -331,6 +331,29 @@ def test_guide_named_functions(city, monkeypatch):
     assert both["safest"]["mean_risk"] <= both["shortest"]["mean_risk"]
 
 
+def test_alternatives_are_really_different_loops():
+    """Other routes on offer never repeat most of the best loop or of each other."""
+    from rtb.router import Route, distinct_alternatives
+
+    def loop(ids, risk, length=5000):
+        return Route(segment_ids=ids, coords=[], length_m=length, mean_risk=risk, streets=[],
+                     bearing_deg=0, safety=1.0)
+
+    best = loop(list("abcdefghij"), 0.2)
+    near_copy = loop(list("abcdefghiz"), 0.21)       # one block changed: not offered
+    east = loop(list("abcklmnopq"), 0.3)             # 3 of 10 blocks shared: offered
+    east_again = loop(list("klmnopqrsx"), 0.35)      # mostly the east loop again: not offered
+    west = loop(list("a") + list("123456789"), 0.5)  # offered
+    too_long = loop(list("ABCDEFGHIJ"), 0.1, 7000)   # 40% off the 5 km target: not offered
+    alts = distinct_alternatives(best, [best, near_copy, east, east_again, west, too_long], 5000)
+    assert alts == [east, west]
+    # Sidewalks count as their street: "a_sw" is the same block as "a".
+    sidewalk = loop(["a_sw", "b_sw", "c_sw", "d", "e", "f", "g", "x", "y", "z"], 0.25)
+    assert distinct_alternatives(best, [sidewalk], 5000) == [sidewalk]
+    assert distinct_alternatives(best, [sidewalk], 5000,
+                                 same_block=lambda s: s.removesuffix("_sw")) == []
+
+
 def test_post_plan_matches_the_app_contract(monkeypatch):
     """frontend/README.md "The /plan API": the app page POSTs JSON and reads this shape."""
     from fastapi.testclient import TestClient
@@ -346,12 +369,13 @@ def test_post_plan_matches_the_app_contract(monkeypatch):
         r = client.post("/plan?ai=false", json=request)
         assert r.status_code == 200, r.text
         plan = r.json()
-        assert set(plan) == {"request", "route", "shortest", "comparison", "explanation", "warnings"}
+        assert set(plan) == {"request", "route", "shortest", "alternatives", "comparison",
+                              "explanation", "warnings"}
         req = plan["request"]
         assert req["mode"] == "night" and req["start"]["lat"] and req["start"]["lng"]
         assert req["distance_km"] == 2 and req["preferences"]["avoid_busy_roads"] is True
-        for key in ("route", "shortest"):
-            route = plan[key]
+        assert len(plan["alternatives"]) <= 2
+        for route in (plan["route"], plan["shortest"], *plan["alternatives"]):
             assert len(route["coordinates"]) >= 2 and all(len(p) == 2 for p in route["coordinates"])
             lat, lng = route["coordinates"][0]
             assert 40.4 < lat < 41.0 and -74.3 < lng < -73.6          # [lat, lng], not [lng, lat]

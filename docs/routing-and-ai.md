@@ -44,8 +44,11 @@ its streets (a few seconds); later ones reuse them.
 
 Run `uvicorn rtb.api:app --port 8001` (port 8001, because the map page itself runs on 8000) and set `planUrl: "http://localhost:8001/plan"` in
 `frontend/config.js`. The page POSTs the JSON described in `frontend/README.md` ("The /plan
-API") and gets that exact shape back: `request`, `route`, `shortest`, `comparison`,
-`explanation`, `warnings`. Problems come back as `{"error": "..."}`.
+API") and gets that exact shape back: `request`, `route`, `shortest`, `alternatives`, `comparison`,
+`explanation`, `warnings`. `alternatives` are up to 2 more loops from the directions
+`plan_loop` already tried, picked by `router.distinct_alternatives`: lowest risk first, within
+the same length rule, each sharing at most half its blocks (`MAX_SHARED`) with the route and
+with each other. Problems come back as `{"error": "..."}`.
 
 - `mode`: `"day"`, `"night"` or `"heat"`. Pressing After dark at noon plans for 9 PM tonight
   (and Daytime after dark plans for noon), so the crash timing matches the mode; the chosen
@@ -61,6 +64,13 @@ API") and gets that exact shape back: `request`, `route`, `shortest`, `compariso
 `GET /plan?text=...` or `GET /plan?lat=..&lon=..&km=5&mode=dark` still returns the fuller
 debugging shape above. Before putting the API online, set `RTB_ALLOWED_ORIGINS` to the site's
 address.
+
+## For chatbots (MCP connector)
+
+The API also serves an MCP connector at `/mcp` (`rtb/mcp_server.py`): add
+`https://route-api-production-7862de6f.up.railway.app/mcp` to ChatGPT, Claude or Gemini and ask
+for a route in a chat. Two read-only tools, `plan_running_loop` and `crash_hotspots_near`, on
+the same planner, with no AI calls on our side. Setup per chatbot: `docs/mcp.md`.
 
 ## How it works (for the slides)
 

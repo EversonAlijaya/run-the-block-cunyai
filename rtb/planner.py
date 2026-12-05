@@ -23,7 +23,7 @@ import pandas as pd
 from rtb import ai
 from rtb.data import CityData, load, load_area
 from rtb.risk import CRIME_SEVERITY, MODES, RiskModel, crime_weight
-from rtb.router import Route, StreetGraph, plan_loop
+from rtb.router import Route, StreetGraph, distinct_alternatives, plan_loop
 from rtb.sun import NYC_TZ, is_dark
 
 MAX_START_DISTANCE_M = 300   # a start point farther than this from any loaded street is refused
@@ -238,7 +238,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
 
     hour = req.when.hour + req.when.minute / 60
     risk = ctx["model"].risk(hour, mode=mode, prefer_parks=req.prefer_parks)
-    safe, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
+    safe, tried = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=req.safety)
     plain, _ = plan_loop(graph, req.lat, req.lon, target_m, risk, safety=0.0)
     for label, r in (("loop", safe), ("comparison loop", plain)):
         off = r.length_m / target_m - 1
@@ -266,6 +266,10 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
     }
     if _keep:  # plan_for_app needs the routes themselves, not just their JSON
         result["_internal"] = (safe, plain, ctx, int(round(hour)) % 24, risk)
+        # Other loops worth offering: lower risk first, each mostly on different streets.
+        parent = ctx["model"].parent_street
+        result["_alternatives"] = distinct_alternatives(
+            safe, tried, target_m, same_block=lambda sid: parent.get(sid, sid))
     return result
 
 
@@ -326,6 +330,46 @@ def _app_route(route: Route, ctx: dict, ranks: dict, hour: int, counted: list[st
     }
 
 
+def compare_routes(result: dict, *, alternatives: bool = False) -> tuple:
+    """Our loop and the plain shortest loop in the app's shape (counts, layer values, weights),
+    from plan(..., _keep=True). Used by plan_for_app and the MCP server (rtb/mcp_server.py).
+    With alternatives=True, also the other loops on offer in the same shape (a third item)."""
+    route, plain, ctx, hour, risk = result.pop("_internal")
+    other_routes = result.pop("_alternatives", []) if alternatives else []
+    result.pop("_alternatives", None)  # Route objects: never left in a result sent as JSON
+
+    model: RiskModel = ctx["model"]
+    lengths = model.segments["length_m"]
+    ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
+             "lighting": _length_weighted_rank(model.light_index, lengths),
+             "total": _length_weighted_rank(risk, lengths)}
+    if getattr(model, "has_crime", False):
+        ranks["crime"] = _length_weighted_rank(model.crime_index[hour], lengths)
+    req = result["request"]
+    weights = MODES[req["mode"]]
+    counted = [name for name in ("crash", "lighting") if weights[name] > 0]
+    if "crime" in ranks and crime_weight(req["mode"]) > 0:
+        counted.append("crime")
+    ours = _app_route(route, ctx, ranks, hour, counted)
+    short = _app_route(plain, ctx, ranks, hour, counted)
+    others = [_app_route(r, ctx, ranks, hour, counted) for r in other_routes]
+    # The weights this plan actually used, so the page can show how the route was weighted
+    # (risk.py: risk = crash x crash index + lighting x light index + crime x crime index,
+    # plus the park bonus on car-free paths). crime is None where no crime data is loaded.
+    weighting = {
+        "weights": {
+            "crash": weights["crash"],
+            "lighting": weights["lighting"],
+            "crime": crime_weight(req["mode"]) if "crime" in ranks else None,
+            "park_bonus": weights["park_bonus"] * (2 if req["prefer_parks"] else 1),
+        },
+        "crime_severity": dict(CRIME_SEVERITY) if "crime" in ranks else None,
+    }
+    for r in (ours, short, *others):
+        r["risk"].update(weighting)
+    return (ours, short, others) if alternatives else (ours, short)
+
+
 def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = None) -> dict:
     """POST /plan for the app page. Text, when given, wins over the form fields (README)."""
     text = (body.get("text") or "").strip() or None
@@ -361,36 +405,8 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     if "start" in kwargs:
         kwargs["start_name"] = name
     result = plan(text, use_llm=use_llm, _keep=True, **kwargs)
-    route, plain, ctx, hour, risk = result.pop("_internal")
-
-    model: RiskModel = ctx["model"]
-    lengths = model.segments["length_m"]
-    ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
-             "lighting": _length_weighted_rank(model.light_index, lengths),
-             "total": _length_weighted_rank(risk, lengths)}
-    if getattr(model, "has_crime", False):
-        ranks["crime"] = _length_weighted_rank(model.crime_index[hour], lengths)
+    ours, short, others = compare_routes(result, alternatives=True)
     req = result["request"]
-    weights = MODES[req["mode"]]
-    counted = [name for name in ("crash", "lighting") if weights[name] > 0]
-    if "crime" in ranks and crime_weight(req["mode"]) > 0:
-        counted.append("crime")
-    ours = _app_route(route, ctx, ranks, hour, counted)
-    short = _app_route(plain, ctx, ranks, hour, counted)
-    # The weights this plan actually used, so the page can show how the route was weighted
-    # (risk.py: risk = crash x crash index + lighting x light index + crime x crime index,
-    # plus the park bonus on car-free paths). crime is None where no crime data is loaded.
-    weighting = {
-        "weights": {
-            "crash": weights["crash"],
-            "lighting": weights["lighting"],
-            "crime": crime_weight(req["mode"]) if "crime" in ranks else None,
-            "park_bonus": weights["park_bonus"] * (2 if req["prefer_parks"] else 1),
-        },
-        "crime_severity": dict(CRIME_SEVERITY) if "crime" in ranks else None,
-    }
-    for r in (ours, short):
-        r["risk"].update(weighting)
     end_at_track = bool(prefs.get("end_at_track")) or bool(said.get("end_at_track"))
     warnings = notes + result["warnings"]
     if end_at_track and not any("track" in w.lower() for w in warnings):
@@ -407,6 +423,9 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         },
         "route": ours,
         "shortest": short,
+        # Up to 2 more loops, same shape as route, each sharing at most half its blocks with
+        # route and with each other (router.distinct_alternatives). [] when none qualify.
+        "alternatives": others,
         "comparison": {
             "crashes_avoided": max(0, short["crashes_passed"] - ours["crashes_passed"]),
             "extra_m": ours["length_m"] - short["length_m"],

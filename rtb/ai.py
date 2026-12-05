@@ -82,12 +82,48 @@ def in_nyc(lat: float, lon: float) -> bool:
     return s <= lat <= n and w <= lon <= e
 
 
+# Words that don't tell two places apart ("Eiffel Tower" is not "Freedom Tower").
+GENERIC_PLACE_WORDS = {
+    "the", "of", "and", "at", "near", "on", "in", "a", "nyc", "ny", "new", "york", "usa", "us",
+    "manhattan", "brooklyn", "queen", "bronx", "staten", "island", "city",
+    "park", "square", "street", "st", "avenue", "ave", "av", "road", "rd", "place", "pl",
+    "boulevard", "blvd", "drive", "dr", "lane", "way", "plaza", "tower", "center", "centre",
+    "building", "station", "garden", "college", "university", "school", "church", "hall",
+    "bridge", "museum", "east", "west", "north", "south", "e", "w", "n", "s",
+}
+
+
+def _place_words(text: str) -> set[str]:
+    """'Barclay's Center, 5th Ave' -> {'barclay', 'center', '5', 'ave'}: lower case, no
+    apostrophes, 5th -> 5, a trailing plural s dropped."""
+    words = set()
+    for word in re.findall(r"[a-z0-9]+", text.lower().replace("'", "").replace("\u2019", "")):
+        word = re.sub(r"^(\d+)(st|nd|rd|th)$", r"\1", word)
+        words.add(word[:-1] if len(word) > 3 and word.endswith("s") else word)
+    return words
+
+
+def label_matches(place: str, label: str) -> bool:
+    """Does the place found share a name word with what was typed? NYC GeoSearch answers
+    every query with something in NYC: "Boston Common" came back as an East Harlem community
+    garden, "Eiffel Tower" as Freedom Tower and "Met Museum" as the Brooklyn Museum. Only the label's first part (the place, not
+    "New York, NY") counts; if everything typed is a generic word ("City College"), any shared
+    word does."""
+    asked = _place_words(place)
+    found = _place_words(label.split(",")[0])
+    # A typed word matches the same word, or the start of a longer one ("met" -> "metropolitan").
+    return any(word in found or (len(word) >= 3 and any(f.startswith(word) for f in found))
+               for word in (asked - GENERIC_PLACE_WORDS) or asked)
+
+
 def geocode(place: str) -> tuple[str, float, float] | None:
-    """(label, lat, lon) for an NYC place or address, or None if nothing is found.
+    """(label, lat, lon) for an NYC place or address, or None if nothing is found (or the
+    best answer is a different place, see label_matches).
     Raises ValueError if the place is clearly outside NYC."""
-    r = requests.get(GEOSEARCH_URL, params={"text": place, "size": 1}, timeout=10)
+    r = requests.get(GEOSEARCH_URL, params={"text": place, "size": 5}, timeout=10)
     r.raise_for_status()
-    features = r.json().get("features") or []
+    features = [f for f in r.json().get("features") or []
+                if label_matches(place, f["properties"].get("label", ""))]  # best one that fits
     if not features:
         return None
     lon, lat = features[0]["geometry"]["coordinates"][:2]

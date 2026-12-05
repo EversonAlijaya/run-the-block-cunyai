@@ -373,7 +373,7 @@ textarea:focus, input:focus, button:focus-visible {
 
 #crime-weights { margin-top: 10px; }
 #crime-weights summary { cursor: pointer; font-weight: 600; color: var(--crime); }
-@media (prefers-color-scheme: dark) { #crime-weights summary { color: #da77f2; } }
+[data-theme="dark"] #crime-weights summary { color: #da77f2; }
 #crime-severity { width: 100%; border-collapse: collapse; margin: 8px 0; }
 #crime-severity th, #crime-severity td { padding: 4px; border-bottom: 1px solid var(--line); text-align: right; }
 #crime-severity th:first-child, #crime-severity tbody th { text-align: left; font-weight: 500; }

@@ -275,9 +275,10 @@ class _Search:
             def raise_for_status(self):
                 pass
 
-            def json(self):
-                return {"features": [{"geometry": {"coordinates": [lon, lat]}, "properties": {"label": label}}
-                                     for label, lat, lon in found]}
+            def json(self):  # an answer may carry a borough as a 4th item
+                return {"features": [{"geometry": {"coordinates": [f[2], f[1]]},
+                                      "properties": {"label": f[0], **({"borough": f[3]} if len(f) > 3 else {})}}
+                                     for f in found]}
         return R()
 
 
@@ -1005,3 +1006,32 @@ def test_plain_english_is_a_loop_unless_it_names_an_end(app_client, monkeypatch)
     to_b = _post(app_client, None, text="from BMCC to test end").json()
     assert to_b["request"]["end"]["address"] == END[0]
     assert _meters(to_b["route"]["coordinates"][-1], END[1:]) < 150
+
+
+@pytest.mark.parametrize("borough, said", [("Queens", "Queens is coming soon"),
+                                           ("Bronx", "The Bronx is coming soon"),
+                                           ("Staten Island", "Staten Island is coming soon")])
+def test_boroughs_without_streets_are_coming_soon(monkeypatch, borough, said):
+    ai._found_before.clear()
+    place = ("ASTORIA PARK, Astoria, NY, USA", 40.7794, -73.9235, borough)
+    monkeypatch.setattr(ai.requests, "get", _Search({"astoria park": [place]}))
+    monkeypatch.setattr(ai, "_llm_json", lambda *a: pytest.fail("the AI was asked"))
+    with pytest.raises(ValueError, match=said):
+        ai._start_point("astoria park", [], use_geocoder=True)
+    with pytest.raises(ValueError, match=said):
+        ai._end_point("astoria park")
+
+
+def test_manhattan_and_brooklyn_plan_as_before(monkeypatch):
+    ai._found_before.clear()
+    park = ("PROSPECT PARK, Brooklyn, NY, USA", 40.6602, -73.9690, "Brooklyn")
+    monkeypatch.setattr(ai.requests, "get", _Search({"prospect park": [park]}))
+    assert ai._start_point("prospect park", [], use_geocoder=True)[0].startswith("Prospect Park")
+
+
+def test_coming_soon_reaches_the_app(app_client, monkeypatch):
+    ai._found_before.clear()
+    place = ("ASTORIA PARK, Astoria, NY, USA", 40.7794, -73.9235, "Queens")
+    monkeypatch.setattr(ai.requests, "get", _Search({"astoria park": [place]}))
+    r = app_client.post("/plan?ai=false", json={"start": {"address": "astoria park"}, "mode": "day"})
+    assert r.status_code == 422 and "Queens is coming soon" in r.json()["error"]

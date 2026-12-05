@@ -11,6 +11,9 @@
   const MIN_CHARS = 3;     // fewer letters match too much to help
   const WAIT_MS = 250;     // wait for a pause in typing: one request per pause, not per key
   const MAX_SHOWN = 3;
+  // Boroughs with streets loaded (rtb/ai.py SUPPORTED_BOROUGHS). Places elsewhere in NYC are
+  // shown as "Coming soon" and can't be picked.
+  const READY_BOROUGHS = ["Manhattan", "Brooklyn"];
 
   const found = new Map(); // typed text -> suggestions, so backspacing doesn't ask again
 
@@ -21,7 +24,8 @@
     if (name === name.toUpperCase() && name.includes(" ")) {
       name = name.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
     }
-    return props.borough ? `${name}, ${props.borough}` : name;
+    const text = props.borough ? `${name}, ${props.borough}` : name;
+    return { text, soon: Boolean(props.borough) && !READY_BOROUGHS.includes(props.borough) };
   }
 
   // One box and its list; each box keeps its own state.
@@ -48,21 +52,35 @@
     }
 
     function pick(index) {
-      input.value = shown[index];
+      if (shown[index].soon) return; // that borough isn't loaded yet
+      input.value = shown[index].text;
       close();
       input.dispatchEvent(new Event("change", { bubbles: true }));
     }
 
     function show(places) {
       // The same place can come back twice (two entrances of one building): show it once.
-      shown = [...new Set(places)].filter((p) => p.toLowerCase() !== input.value.trim().toLowerCase())
-        .slice(0, MAX_SHOWN);
+      const typed = input.value.trim().toLowerCase();
+      const seen = new Set();
+      shown = places.filter((p) => {
+        const key = p.text.toLowerCase();
+        if (key === typed || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      }).slice(0, MAX_SHOWN);
       if (!shown.length) { close(); return; }
-      list.replaceChildren(...shown.map((text, i) => {
+      list.replaceChildren(...shown.map((place, i) => {
         const li = document.createElement("li");
         li.id = `${list.id}-${i}`;
         li.setAttribute("role", "option");
-        li.textContent = text; // textContent, never innerHTML: the names come from outside
+        li.textContent = place.text; // textContent, never innerHTML: the names come from outside
+        if (place.soon) {
+          li.setAttribute("aria-disabled", "true");
+          const tag = document.createElement("span");
+          tag.className = "soon-tag";
+          tag.textContent = "Coming soon";
+          li.append(" ", tag);
+        }
         // mousedown, not click: picking must happen before the box loses focus and closes the list.
         li.addEventListener("mousedown", (event) => { event.preventDefault(); pick(i); });
         return li;

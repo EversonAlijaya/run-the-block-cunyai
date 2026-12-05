@@ -566,6 +566,12 @@
       const found = response.ok ? await response.json() : null;
       const place = found && found.features && found.features[0] && found.features[0].properties;
       if (!place || !place.label) throw new Error("Couldn't find an address near you. Type one instead.");
+      // Streets are loaded for Manhattan and Brooklyn so far (rtb/ai.py SUPPORTED_BOROUGHS).
+      if (place.borough && !["Manhattan", "Brooklyn"].includes(place.borough)) {
+        const where = place.borough === "Bronx" ? "the Bronx" : place.borough;
+        throw new Error(`You're in ${where}, which is coming soon. ` +
+                        "For now Run the Block plans routes in Manhattan and Brooklyn: type an address there.");
+      }
       // "310 GREENWICH STREET, New York, NY, USA" -> "310 GREENWICH STREET, Manhattan"
       $("#start").value = place.name && place.borough ? `${place.name}, ${place.borough}` : place.label;
       showStartNote("Start set to the address nearest you.", false);

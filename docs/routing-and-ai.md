@@ -166,4 +166,7 @@ uvicorn rtb.api:app --port 8001                        # web API
 - Park paths are assumed less lit at night; there is no park-lighting data yet.
 - Near a borough edge or the water, a loop can come out shorter or squarer than asked; the
   response then includes a warning with the real length.
+- Streets are loaded for Manhattan and Brooklyn only. A start or end that GeoSearch places in
+  Queens, the Bronx or Staten Island gets "... is coming soon" (`ai.SUPPORTED_BOROUGHS`,
+  `ai.check_borough`); the page's suggestions tag those places "Coming soon".
 - Heat mode has weights but no heat data loaded yet. "End at a track" isn't supported yet.

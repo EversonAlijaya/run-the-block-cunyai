@@ -96,6 +96,24 @@ GENERIC_PLACE_WORDS = {
 }
 BOROUGHS = {"manhattan": "Manhattan", "brooklyn": "Brooklyn", "queens": "Queens",
             "bronx": "Bronx", "staten island": "Staten Island"}
+# The boroughs with streets in the database. A place found in another borough gets a clear
+# "coming soon" instead of an error about the streets loaded. (Keep in step with the
+# frontend's suggestions list, frontend/suggest.js.)
+SUPPORTED_BOROUGHS = ("Manhattan", "Brooklyn")
+
+
+def coming_soon(borough: str) -> str:
+    name = "The Bronx" if borough == "Bronx" else borough
+    return (f"{name} is coming soon. For now Run the Block plans routes in Manhattan and "
+            "Brooklyn: pick a start and end there.")
+
+
+def check_borough(lat: float, lon: float) -> None:
+    """Raise ValueError (coming soon) if the address search placed (lat, lon) in a borough
+    without streets yet. Points the search never answered (a map click) pass."""
+    borough = _borough_at.get((round(lat, 5), round(lon, 5)))
+    if borough and borough not in SUPPORTED_BOROUGHS:
+        raise ValueError(coming_soon(borough))
 
 
 def _place_words(text: str) -> set[str]:
@@ -212,6 +230,8 @@ def geocode(place: str, use_llm: bool = True) -> tuple[str, float, float] | None
 # Places the AI found, by what was typed and by the label shown: re-planning (a mode button,
 # the time slider) sends the label back, and it must not cost another AI call.
 _found_before: dict[str, tuple[str, float, float]] = {}
+# The borough GeoSearch gave for each point it found, by (lat, lon) rounded to 5 decimals.
+_borough_at: dict[tuple[float, float], str] = {}
 
 
 def _remember(key: str, found: tuple[str, float, float]) -> None:
@@ -346,7 +366,12 @@ def _geosearch_with_borough(place: str) -> tuple[tuple[str, float, float] | None
         raise ValueError(f"'{place}' looks like it is outside New York City. "
                          "Run the Block plans routes in the five boroughs only.")
     label = tidy_label(best["properties"].get("label", place))
-    return (label, float(lat), float(lon)), complete(best), best["properties"].get("borough") or ""
+    borough = best["properties"].get("borough") or ""
+    if borough:
+        if len(_borough_at) > 5000:  # a long-running server: start over rather than grow forever
+            _borough_at.clear()
+        _borough_at[(round(float(lat), 5), round(float(lon), 5))] = borough
+    return (label, float(lat), float(lon)), complete(best), borough
 
 
 def tidy_label(label: str) -> str:
@@ -538,6 +563,7 @@ def _start_point(place: str | None, notes: list[str], use_geocoder: bool,
         try:
             found = geocode(place, use_llm=use_llm)
             if found:
+                check_borough(*found[1:])
                 return found
             notes.append(f"Couldn't find '{place}' in NYC, starting at BMCC. Try an address, "
                          "or click the map.")
@@ -567,6 +593,7 @@ def _end_point(place: str, use_llm: bool = True) -> tuple[str, float, float]:
         raise ValueError("Couldn't look up the end address right now. Try again in a moment.")
     if not found:
         raise ValueError(f"Couldn't find '{place}' in NYC. Try another end address, or press Loop.")
+    check_borough(*found[1:])
     return found
 
 

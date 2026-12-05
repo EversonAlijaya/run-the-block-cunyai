@@ -1,5 +1,47 @@
-# run-the-block-cunyai
-Safer running routes for CUNY students using NYC open data and AI
+# Run the Block
+
+Running and walking loops in New York City that pass fewer streets with police-reported
+crashes, built from NYC Open Data. Every loop comes with the plain shortest loop of the same
+length, so you can see the trade-off.
+
+Team **The winners** (Borough of Manhattan Community College): Mamadou Bah, Everson Alijaya,
+Behruz Tolibov and Luigui Sánchez Soca. 2nd CUNY AI Innovation Challenge, AI Data Science
+track, theme CUNY Health & Public Good.
+
+## Try it
+
+- **Map:** https://map-production-fa049268.up.railway.app
+- **In ChatGPT, Claude or Gemini:** add the connector
+  `https://route-api-production-7862de6f.up.railway.app/mcp` and ask "Plan a 5 km loop from
+  Washington Square Park tonight" ([setup](docs/mcp.md))
+- **API:** `POST /plan` on https://route-api-production-7862de6f.up.railway.app
+  ([routing and AI](docs/routing-and-ai.md), [app contract](frontend/README.md))
+
+Example (live, Dec 4, 2026): a 5 km loop from Washington Square Park after dark passed 9
+injury crashes, against 54 on the shortest loop of the same length.
+
+## What it does
+
+- Scores every block by hour of day from two years of police-reported crashes (counting
+  the ones that hurt pedestrians or cyclists), then plans a loop of the length you ask for
+  that avoids high-scoring blocks.
+- After dark, blocks with 311 broken-streetlight complaints count extra. NYPD violent-crime
+  complaints count lightly (a quarter as much as crashes by day, half after dark), because
+  they partly measure where police patrol.
+- AI reads a typed request in any language ("5k desde Washington Square esta noche") and
+  explains the route in plain words; a rules-only fallback answers when the AI is slow.
+- Works on phones, follows the device's light or dark setting, and offers up to two other
+  loops on different streets.
+
+## What it can't do
+
+It never calls a route safe. It counts only what was reported: crashes nobody reported are
+missing, 311 reflects who reports, and crime complaints reflect policing. Streets (and so
+routing) are loaded for Manhattan and Brooklyn so far. Privacy:
+https://route-api-production-7862de6f.up.railway.app/privacy
+
+Built with Python, FastAPI, Supabase (PostGIS), NetworkX, scikit-learn, Leaflet, Gemini and
+OpenAI, and MCP; hosted on Railway.
 
 ## Setup
 

@@ -3,18 +3,29 @@
 // in plan.js (POST /plan, the format in frontend/README.md).
 
 (() => { // own scope: share only through window.RTB / window.RTB_PLAN
-  // Line colours per colour scheme; the page follows the device's light or dark setting.
+  // Line colours for light and dark mode (the "Dark mode" button on the map, app.js).
   const COLORS = {
     light: { route: "#0B7A55", casing: "#ffffff", shortest: "#495057" },
     dark: { route: "#20C08A", casing: "#0b0f12", shortest: "#adb5bd" },
   };
-  const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
-  const colors = () => COLORS[darkScheme.matches ? "dark" : "light"];
+  const theme = window.RTB.theme;
+  const colors = () => COLORS[theme.isDark() ? "dark" : "light"];
   const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
-  const MODE_LAYERS = { day: ["crash"], night: ["crash", "lighting", "crime"], heat: ["crash", "heat"] };
+  const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"], heat: ["crash", "heat"] };
   const MISSING = { heat: "No heat data yet", crime: "No crime data for this area" };
+  // How the weights are shown (route.risk.weights comes from the planner, rtb/risk.py).
+  const WEIGHT_NAMES = { crash: "Crashes", lighting: "Dark streets", crime: "Reported crime",
+                         park_bonus: "Car-free park paths" };
+  const CRIME_NAMES = {
+    "MURDER & NON-NEGL. MANSLAUGHTER": "Murder",
+    "RAPE": "Rape",
+    "SEX CRIMES": "Other sex crimes",
+    "ROBBERY": "Robbery",
+    "FELONY ASSAULT": "Felony assault",
+    "ASSAULT 3 & RELATED OFFENSES": "Misdemeanor assault",
+  };
 
   const { map, layersControl, setHeatVisible } = window.RTB;
   const { planRoute } = window.RTB_PLAN;
@@ -30,8 +41,8 @@
   });
   const routeCasing = L.polyline([], { color: colors().casing, weight: 9, opacity: 0.9, interactive: false });
   const routeLine = L.polyline([], { color: colors().route, weight: 5, opacity: 1, interactive: false });
-  // Switch the line colours the moment the device switches between light and dark.
-  darkScheme.addEventListener("change", () => {
+  // Switch the line colours the moment the page switches between light and dark.
+  theme.onChange(() => {
     shortestLine.setStyle({ color: colors().shortest });
     routeCasing.setStyle({ color: colors().casing });
     routeLine.setStyle({ color: colors().route });
@@ -44,6 +55,8 @@
   });
   layersControl.addOverlay(routeGroup, "Your route");
   layersControl.addOverlay(shortestLine, "Shortest loop");
+  // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
+  window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
 
   function drawPlan(plan) {
     shortestLine.setLatLngs(plan.shortest ? plan.shortest.coordinates : []);
@@ -146,7 +159,8 @@
     const details = {
       crash: (l) => `${l.count} injury ${l.count === 1 ? "crash" : "crashes"} on these streets`,
       lighting: (l) => `${l.count} streetlight ${l.count === 1 ? "complaint" : "complaints"}`,
-      crime: (l) => `${l.count} violent-crime ${l.count === 1 ? "report" : "reports"}`,
+      crime: (l) => `${l.count} violent-crime ${l.count === 1 ? "report" : "reports"} · ` +
+        `${perKm(l.count, route.length_m)} per km`,
       heat: () => "",
     };
     const counted = route.risk.counted || MODE_LAYERS[mode] || [];
@@ -158,8 +172,7 @@
       row.querySelector(".fill").style.width = layer ? `${Math.round(layer.value * 100)}%` : "0";
       let detail = layer ? details[key](layer) : MISSING[key] || "No data";
       if (layer && !used) {
-        detail += key === "crime" ? " · counts if you tick Avoid reported violent crime"
-                                  : ` · not counted in ${MODE_NAMES[mode] || mode}`;
+        detail += ` · not counted in ${MODE_NAMES[mode] || mode}`;
       }
       row.querySelector(".bar-detail").textContent = detail;
     }
@@ -170,14 +183,105 @@
       length: [km(route.length_m), shortest && km(shortest.length_m)],
       minutes: [`${route.minutes} min`, shortest && `${shortest.minutes} min`],
       crashes: [String(route.crashes_passed), shortest && String(shortest.crashes_passed)],
+      crime: [crimeCount(route), shortest && crimeCount(shortest)],
+      "crime-rate": [crimeRate(route), shortest && crimeRate(shortest)],
       score: [String(route.risk.score), shortest && String(shortest.risk.score)],
     };
+    const hasCrime = Boolean(route.risk.layers.crime);
     for (const [row, [ours, theirs]] of Object.entries(cells)) {
-      const tds = $(`#comparison tr[data-row="${row}"]`).querySelectorAll("td");
+      const tr = $(`#comparison tr[data-row="${row}"]`);
+      tr.hidden = row.startsWith("crime") && !hasCrime; // no crime data for this area
+      const tds = tr.querySelectorAll("td");
       tds[0].textContent = ours;
       tds[1].textContent = theirs || "–";
     }
+    renderWeighting(route.risk, mode);
     $("#comparison-line").textContent = comparison ? comparisonSentence(comparison) : "";
+  }
+
+  // Reports per km of the loop, e.g. "2.4".
+  function perKm(count, meters) {
+    return meters > 0 ? (count / (meters / 1000)).toFixed(1) : "0";
+  }
+  const crimeCount = (r) => (r.risk.layers.crime ? String(r.risk.layers.crime.count) : "–");
+  const crimeRate = (r) => (r.risk.layers.crime ? perKm(r.risk.layers.crime.count, r.length_m) : "–");
+
+  // 1 -> "1.0", 0.5 -> "0.5", 0.25 -> "0.25" (one decimal unless a second one is needed).
+  const num = (w) => { const n = Number(w); return Math.round(n * 100) % 10 ? n.toFixed(2) : n.toFixed(1); };
+  const times = (w) => `×${num(w)}`;
+
+  // "How this route is weighted": the weights the planner used for this route and mode.
+  function renderWeighting(risk, mode) {
+    const weights = risk.weights;
+    $("#weighting").hidden = !weights;
+    if (!weights) return; // an older planner that doesn't send weights
+    const modeName = MODE_NAMES[mode] || mode;
+    const items = [];
+    for (const key of ["crash", "lighting", "crime"]) {
+      const w = weights[key];
+      const li = document.createElement("li");
+      li.className = "weight-row";
+      li.dataset.layer = key;
+      const name = document.createElement("span");
+      name.className = "weight-name";
+      name.textContent = WEIGHT_NAMES[key];
+      const value = document.createElement("span");
+      value.className = "weight-value";
+      const bar = document.createElement("span");
+      bar.className = "weight-bar";
+      const fill = document.createElement("span");
+      fill.className = "fill";
+      bar.append(fill);
+      if (w === null || w === undefined) {
+        value.textContent = "no data here";
+        li.classList.add("unused");
+      } else if (w === 0) {
+        value.textContent = `not counted in ${modeName}`;
+        li.classList.add("unused");
+      } else {
+        value.textContent = times(w);
+        fill.style.width = `${Math.min(100, (w / 1.5) * 100)}%`;
+      }
+      li.append(name, value, bar);
+      items.push(li);
+    }
+    const bonus = document.createElement("li");
+    bonus.className = "weight-row bonus";
+    const bonusName = document.createElement("span");
+    bonusName.className = "weight-name";
+    bonusName.textContent = WEIGHT_NAMES.park_bonus;
+    const bonusValue = document.createElement("span");
+    bonusValue.className = "weight-value";
+    bonusValue.textContent = `${num(weights.park_bonus).replace("-", "−")} (a bonus: no cars)`;
+    bonus.append(bonusName, bonusValue);
+    items.push(bonus);
+    $("#weights").replaceChildren(...items);
+
+    const parts = ["crash", "lighting", "crime"]
+      .filter((k) => weights[k])
+      .map((k) => `${num(weights[k])} × ${WEIGHT_NAMES[k].toLowerCase()}`);
+    $("#weights-formula").textContent =
+      `Each block's risk = ${parts.join(" + ")}, where 1.0 means an average nearby block at ` +
+      "this hour. The route treats riskier blocks as longer, so it runs a little farther to " +
+      "pass fewer reported problems.";
+
+    // The crime severity table, only where crime data is loaded.
+    const severity = risk.crime_severity;
+    $("#crime-weights").hidden = !severity;
+    if (severity) {
+      const rows = Object.entries(severity)
+        .sort((a, b) => b[1] - a[1])
+        .map(([offense, w]) => {
+          const tr = document.createElement("tr");
+          const th = document.createElement("th");
+          th.textContent = CRIME_NAMES[offense] || offense;
+          const td = document.createElement("td");
+          td.textContent = `${w} ${w === 1 ? "report" : "reports"}`;
+          tr.append(th, td);
+          return tr;
+        });
+      $("#crime-severity tbody").replaceChildren(...rows);
+    }
   }
 
   function comparisonSentence({ crashes_avoided: avoided, extra_m: extra }) {

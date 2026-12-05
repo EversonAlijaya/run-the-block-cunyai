@@ -63,7 +63,6 @@ class RouteRequest:
     avoid_busy: bool
     prefer_parks: bool = False
     end_at_track: bool = False
-    avoid_crime: bool = False
     text: str = ""
     parsed_by: str = "rules"
     notes: list[str] = field(default_factory=list)
@@ -214,7 +213,7 @@ PARSE_SYSTEM = """You turn a runner's request into route settings for a running 
 City. Answer with JSON only, using exactly these keys:
 {"start_place": string or null, "distance_km": number or null, "time_24h": "HH:MM" or null,
  "day": "today" or "tomorrow", "avoid_busy_roads": true or false, "prefer_parks": true or false,
- "end_at_track": true or false, "avoid_crime": true or false}
+ "end_at_track": true or false}
 Rules: start_place is the place or address exactly as written (a park, a school, a street
 corner, a neighborhood), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
 "tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
@@ -222,9 +221,7 @@ If no time is given, time_24h is null (= now). avoid_busy_roads is true if they 
 traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
 parks, greenways, paths or the waterfront (a park that is only the start place, like
 "from Washington Square Park", does not count). end_at_track is true if they want to finish at a
-running track. avoid_crime is true if they worry about crime or personal safety from people
-(muggings, robbery, assault, "sketchy" or "unsafe" areas), not traffic. The request may be in
-any language and may be messy; do your best."""
+running track. The request may be in any language and may be messy; do your best."""
 
 
 def _rules_parse(text: str) -> dict:
@@ -234,10 +231,7 @@ def _rules_parse(text: str) -> dict:
                  "avoid_busy_roads": bool(re.search(
                      r"avoid|safest|safe|quiet|no traffic|busy|evitar|segur", t)),
                  "prefer_parks": False,
-                 "end_at_track": bool(re.search(r"\btrack\b|pista", t)),
-                 "avoid_crime": bool(re.search(
-                     r"crime|mugg|robb|assault|sketchy|unsafe (?:area|neighborhood|part)|"
-                     r"crimen|asalt|robo", t))}
+                 "end_at_track": bool(re.search(r"\btrack\b|pista", t))}
     if m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(mi\b|mile|miles|milla)", t):
         out["distance_km"] = round(float(m.group(1)) * KM_PER_MILE, 2)
     elif m := re.search(r"(\d+(?:\.\d+)?)\s*(?:-\s*)?(k\b|km|kilomet)", t):
@@ -332,7 +326,6 @@ def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
     return RouteRequest(start_name=name, lat=lat, lon=lon, miles=miles, when=when,
                         dark=is_dark(when), avoid_busy=flag("avoid_busy_roads"),
                         prefer_parks=flag("prefer_parks"), end_at_track=end_at_track,
-                        avoid_crime=flag("avoid_crime"),
                         text=text, parsed_by=by, notes=notes)
 
 

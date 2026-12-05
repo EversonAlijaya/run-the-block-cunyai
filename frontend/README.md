@@ -22,10 +22,25 @@ plugin load from unpkg.
 Colours (guide Step 27): header `#141A1F`, route `#0B7A55`, crashes `#E8590C`,
 night `#364FC7`, heat `#C92A2A`.
 
-**Light and dark mode** follow each device's own setting (`prefers-color-scheme`) and switch
-live when it changes: no button, nothing stored. The colours live in CSS variables at the top
-of `style.css`; dark mode only overrides those. The map turns dark with a CSS filter on the
-same OpenStreetMap tiles, and the route lines switch colour in `ui.js`.
+**Light and dark mode.** Light is the default: OpenStreetMap's standard tiles in full colour.
+The **Dark mode** button on the map switches to dark and back, and the browser remembers the
+choice (`localStorage`, key `rtb-theme`). `app.js` sets `data-theme="dark"` on `<html>`; the
+colours live in CSS variables at the top of `style.css`, and dark mode only overrides those.
+The map turns dark with a CSS filter on the same tiles, and the route lines switch colour in
+`ui.js`. (CARTO's "Voyager" tiles were tried first; they now need an API key.)
+
+**Follow me** (`follow.js`). The button on the map shows the runner's live position as a blue
+dot and keeps the map centred on it, using `navigator.geolocation.watchPosition`.
+
+- It needs a secure page: `https://` (the Railway site) or `localhost`. On a phone, allow
+  location when the browser asks; on iPhone, Location Services must also be on for the browser.
+- With a route on screen it says how far along it you are ("On your route: 2.0 km of 4.6 km"),
+  or how far from it. Within 35 m counts as on the route, since phone GPS drifts between
+  tall buildings.
+- Drag the map to look around: the button becomes **Re-center**. Press **Following · stop** to
+  turn it off.
+- While following, the page asks the phone to keep its screen on (where the browser allows it).
+- The position stays in the browser. Nothing is sent to the route API or to Supabase.
 
 **Routes come from Luigi's route API** (`rtb/api.py` on the `luigui/routing-ai` branch,
 documented in his `docs/routing-and-ai.md`). The page calls `POST /plan` on
@@ -114,8 +129,12 @@ shape; the page doesn't use it.
       "layers": {
         "crash":    { "value": 0.2,  "count": 2 },
         "lighting": { "value": 0.81, "count": 19 },
+        "crime":    { "value": 0.33, "count": 4 },
         "heat": null
-      }
+      },
+      "counted": ["crash", "lighting", "crime"],
+      "weights": { "crash": 1.0, "lighting": 1.0, "crime": 0.5, "park_bonus": -0.1 },
+      "crime_severity": { "MURDER & NON-NEGL. MANSLAUGHTER": 3.0, "ROBBERY": 1.0, "...": "..." }
     },
     "crashes_passed": 2,
     "streetlight_complaints_passed": 19,
@@ -135,7 +154,13 @@ shape; the page doesn't use it.
   against the streets loaded around the start (guide Step 12): 0 = fewest reported problems.
   `heat` is `null` until heat data is loaded. Layers the mode doesn't use are greyed out.
 - `crashes_passed` / `count`: crashes that hurt a pedestrian or cyclist (and 311 streetlight
-  complaints) on the streets the loop uses, each street counted once.
+  complaints, and violent-crime reports) on the streets the loop uses, each street counted once.
+  The page divides the crime count by the loop's length for "reports per km".
+- `weights`: how much each layer counted for this plan (`MODES` in `rtb/risk.py`: crime is
+  x0.25 in daytime and x0.5 after dark; `crime` is `null` where no crime data is loaded,
+  `park_bonus` is doubled with Prefer parks). The "How this route is weighted" section shows them, so the page never
+  repeats numbers that live in `risk.py`. `crime_severity` is how much each NYPD offense counts
+  (`CRIME_SEVERITY`), shown under "How reported crime counts".
 - `explanation` fills "Why this route"; `warnings` go in the strip under the map.
 
 **Errors:** a non-200 with `{ "error": "..." }`, shown under the button (for example a start
@@ -155,7 +180,6 @@ outside the streets the database has loaded so far).
   `heatMaxAtCityZoom` (4 for crashes, 8 for streetlights, at zoom 11; tuned by eye on the real
   2-year data). That value halves every 2 zoom levels, so single busy intersections still
   show up when you zoom in.
-- The OpenStreetMap basemap is shown in grayscale so the route and heat colours stand out.
 - `leaflet.heat` 0.2.0 was written for Leaflet 0.7. `app.js` patches it for Leaflet 1.x: the
   zoom animation uses Leaflet 1.x's maths, hidden layers are never redrawn (that used to
   throw inside "zoomend", which stopped "moveend" and left the heat stretched over the

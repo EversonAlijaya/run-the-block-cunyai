@@ -98,6 +98,7 @@
         </div>
         <div class="map-tools">
           <button type="button" id="theme-toggle" class="map-btn" aria-pressed="false">Dark mode</button>
+          <button type="button" id="recenter" class="map-btn" title="Show the whole route again">Recenter</button>
           <button type="button" id="follow" class="map-btn" data-state="off" aria-pressed="false">Follow me</button>
           <p id="follow-status" role="status" hidden></p>
         </div>
@@ -124,6 +125,13 @@
           </div>
           <p class="muted small">Lower means fewer reported problems than other streets nearby.</p>
           <p id="route-facts" class="facts"></p>
+        </section>
+
+        <section id="route-options" hidden>
+          <p class="section-title">Routes to choose from</p>
+          <p class="muted small">Each one runs mostly on different streets. Tap one, or its faded
+            line on the map, to use it.</p>
+          <div id="route-option-list"></div>
         </section>
 
         <section>

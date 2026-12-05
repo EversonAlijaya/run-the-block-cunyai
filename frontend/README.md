@@ -43,6 +43,8 @@ Runners use this in one hand while moving, so the map fills the screen:
   bar shows the summary. If the planner answers with an error, the form comes back with
   the message.
 - **Follow me** is a large button by the thumb, and its readout runs across the top of the map.
+- **Recenter** (under Dark mode, on every screen size) zooms back to the whole route after
+  panning or zooming away; before the first route it goes back to the view the page opened with.
 - The legend starts as a small **Legend** button so it doesn't cover the route. Loading errors
   still show.
 - Buttons and boxes are at least 44 px tall, and text boxes use 16 px text so iPhones don't
@@ -168,6 +170,7 @@ shape; the page doesn't use it.
     "main_streets": ["Chambers Street", "Tribeca Bridge", "Hudson River Park Esplanade"]
   },
   "shortest": { "same fields as route": "..." },
+  "alternatives": [{ "same fields as route": "..." }],
   "comparison": { "crashes_avoided": 19, "extra_m": -403, "score_difference": 38 },
   "explanation": "This 4.6 km loop from BMCC (199 Chambers St) ...",
   "warnings": []
@@ -189,6 +192,13 @@ shape; the page doesn't use it.
   repeats numbers that live in `risk.py`. `crime_severity` is how much each NYPD offense counts
   (`CRIME_SEVERITY`), shown under "How reported crime counts".
 - `explanation` fills "Why this route"; `warnings` go in the strip under the map.
+- `alternatives`: up to 2 more loops, same fields as `route`, lowest risk first. Each shares
+  at most half its blocks with `route` and with the other alternatives (a sidewalk counts as
+  its street), so it is a different run, not the same loop with one turn changed. `[]` when no
+  other loop qualifies; an older API without the field works too. The page draws them as
+  faded lines and lists them under "Routes to choose from" as Route 2 and 3; picking one makes
+  it the route on screen (score, layers, comparison with the shortest loop, Follow me), and
+  "Why this route" then says how it compares with Route 1, the top pick.
 
 **Errors:** a non-200 with `{ "error": "..." }`, shown under the button (for example a start
 outside the streets the database has loaded so far).

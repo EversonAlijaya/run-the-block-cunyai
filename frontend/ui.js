@@ -46,8 +46,16 @@
     shortestLine.setStyle({ color: colors().shortest });
     routeCasing.setStyle({ color: colors().casing });
     routeLine.setStyle({ color: colors().route });
+    altGroup.eachLayer((l) => l.setStyle({ color: colors().route }));
   });
   const routeGroup = L.layerGroup([routeCasing, routeLine]);
+  // Other routes on offer (the API's "alternatives"): thinner, faded lines in the route colour.
+  // Tapping one, or its entry under "Routes to choose from", makes it the route on screen.
+  const altGroup = L.layerGroup();
+  const ALT_STYLE = { weight: 4, opacity: 0.5 };
+  let basePlan = null; // the plan as the API sent it
+  let options = [];    // [top pick, ...alternatives], numbered Route 1, 2, 3 in this order
+  let chosen = 0;      // which option is the route on screen
   const startMarker = L.marker([0, 0], {
     // A pin with its tip on the spot, like the start of a route in a maps app.
     icon: L.divIcon({
@@ -62,10 +70,27 @@
   });
   layersControl.addOverlay(routeGroup, "Your route");
   layersControl.addOverlay(shortestLine, "Shortest loop");
+  layersControl.addOverlay(altGroup, "Other routes");
   // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
   window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
 
-  function drawPlan(plan) {
+  // The view the page opened with: Recenter goes back to it until a route is drawn.
+  const homeView = { center: map.getCenter(), zoom: map.getZoom() };
+
+  // Fit the map to the route, and the dashed shortest loop when there is one.
+  function showRoute() {
+    if (!map.hasLayer(routeGroup) || !routeLine.getLatLngs().length) {
+      map.setView(homeView.center, homeView.zoom, { animate: true });
+      return;
+    }
+    const bounds = routeLine.getBounds();
+    if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both loops
+    if (map.hasLayer(altGroup)) altGroup.eachLayer((l) => bounds.extend(l.getBounds())); // and the others
+    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+  }
+  $("#recenter").addEventListener("click", showRoute);
+
+  function drawPlan(plan, fit = true) {
     shortestLine.setLatLngs(plan.shortest ? plan.shortest.coordinates : []);
     routeCasing.setLatLngs(plan.route.coordinates);
     routeLine.setLatLngs(plan.route.coordinates);
@@ -73,13 +98,20 @@
     // The pin goes where the route itself begins (the street corner nearest the address).
     if (plan.route.coordinates.length) startMarker.setLatLng(plan.route.coordinates[0]);
     else if (Number.isFinite(start.lat) && Number.isFinite(start.lng)) startMarker.setLatLng([start.lat, start.lng]);
-    for (const layer of [shortestLine, routeGroup, startMarker]) {
+    altGroup.clearLayers();
+    options.forEach((option, i) => {
+      if (i === chosen) return;
+      L.polyline(option.coordinates, { ...ALT_STYLE, color: colors().route })
+        .bindTooltip(`Route ${i + 1}: ${km(option.length_m)}, risk ${option.risk.score}. Tap to use it.`,
+                     { sticky: true })
+        .on("click", () => chooseRoute(i))
+        .addTo(altGroup);
+    });
+    for (const layer of [shortestLine, altGroup, routeGroup, startMarker]) {
       if (!map.hasLayer(layer)) layer.addTo(map);
     }
     routeGroup.eachLayer((l) => l.bringToFront());
-    const bounds = routeLine.getBounds();
-    if (plan.shortest) bounds.extend(shortestLine.getBounds()); // show both loops
-    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+    if (fit) showRoute();
   }
 
   // ---------- Reading and setting the controls ----------
@@ -152,6 +184,59 @@
                                        hour: "numeric", minute: "2-digit" });
   }
 
+  // ---------- Choosing between routes ----------
+  // The plan as it looks with option i as the route: the comparison with the shortest loop is
+  // worked out again, and "Why this route" says how it differs from the top pick.
+  function planFor(i) {
+    const route = options[i];
+    const top = options[0];
+    const short = basePlan.shortest;
+    if (i === 0) return basePlan;
+    return {
+      ...basePlan,
+      route,
+      comparison: short ? {
+        crashes_avoided: Math.max(0, short.crashes_passed - route.crashes_passed),
+        extra_m: route.length_m - short.length_m,
+        score_difference: short.risk.score - route.risk.score,
+      } : basePlan.comparison,
+      explanation: `Route ${i + 1} runs mostly on different streets from Route 1, the planner's top ` +
+        `pick (risk ${top.risk.score}). This one is ${km(route.length_m)} with a risk score of ` +
+        `${route.risk.score}${route.risk.score > top.risk.score ? ", a little higher by the same measure" : ""}.`,
+    };
+  }
+
+  function chooseRoute(i) {
+    if (!basePlan || i === chosen || !options[i]) return;
+    chosen = i;
+    const shown = planFor(i);
+    drawPlan(shown, false);
+    renderResults(shown);
+    document.dispatchEvent(new CustomEvent("rtb:route", { detail: shown }));
+  }
+
+  function renderOptions() {
+    $("#route-options").hidden = options.length < 2;
+    $("#route-option-list").replaceChildren(...options.map((option, i) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "route-option";
+      button.setAttribute("aria-pressed", String(i === chosen));
+      const title = document.createElement("strong");
+      title.textContent = `Route ${i + 1}${i === 0 ? " · top pick" : ""}${i === chosen ? " · on the map" : ""}`;
+      const facts = document.createElement("span"); // textContent: street names are server text
+      // Name the streets only this route uses: every loop leaves from the same start.
+      const elsewhere = new Set(options.filter((_, j) => j !== i).flatMap((o) => unique(o.main_streets)));
+      const own = unique(option.main_streets).filter((s) => !elsewhere.has(s));
+      const streets = (own.length ? own : unique(option.main_streets)).slice(0, 2).join(", ");
+      facts.textContent = `${km(option.length_m)} · ${option.minutes} min · risk ${option.risk.score}` +
+        (streets ? ` · via ${streets}` : "");
+      button.append(title, facts);
+      button.addEventListener("click", () => chooseRoute(i));
+      return button;
+    }));
+  }
+
   function renderResults(plan) {
     const { route, shortest, comparison, request } = plan;
     const mode = request.mode === "dark" ? "night" : request.mode;
@@ -203,6 +288,7 @@
       tds[1].textContent = theirs || "–";
     }
     renderWeighting(route.risk, mode);
+    renderOptions();
     $("#comparison-line").textContent = comparison ? comparisonSentence(comparison) : "";
   }
 
@@ -330,6 +416,9 @@
     try {
       const plan = await planRoute(buildRequest(includeText));
       syncControls(plan.request);
+      basePlan = plan;
+      options = [plan.route, ...(plan.alternatives || [])]; // older APIs send no alternatives
+      chosen = 0;
       drawPlan(plan);
       renderResults(plan);
       showWarnings(plan.warnings);

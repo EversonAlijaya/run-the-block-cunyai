@@ -181,6 +181,41 @@ def plan_loop(g: StreetGraph, lat: float, lon: float, target_m: float, risk: pd.
     return best, candidates
 
 
+MAX_SHARED = 0.5  # an alternative shares at most half its blocks with any route already offered
+
+
+def distinct_alternatives(best: Route, candidates: list[Route], target_m: float, k: int = 2,
+                          max_shared: float = MAX_SHARED, same_block=None) -> list[Route]:
+    """Up to k more loops from the ones plan_loop tried, each a genuinely different run.
+
+    A loop is offered only if it shares at most `max_shared` of its blocks with the best loop and
+    with every alternative already picked (shared blocks / blocks of the shorter loop), so the
+    runner never gets the same loop with one turn changed. Neighbouring directions often find
+    near-copies; this skips them. Loops are tried from lowest to highest risk, within the same
+    length rule as plan_loop (10% of the target, else 15%). same_block maps a segment to the
+    block it belongs to (a sidewalk to its street), so running the sidewalk isn't "different".
+    """
+    key = same_block or (lambda sid: sid)
+
+    def length_error(r: Route) -> float:
+        return abs(r.length_m / target_m - 1)
+
+    def blocks(r: Route) -> set:
+        return {key(sid) for sid in r.segment_ids}
+
+    close = ([r for r in candidates if length_error(r) <= LENGTH_TOLERANCE]
+             or [r for r in candidates if length_error(r) <= LENGTH_TOLERANCE * 1.5])
+    picked = [(best, blocks(best))]
+    for r in sorted(close, key=lambda r: r.mean_risk * (1 + length_error(r))):
+        if len(picked) > k:
+            break
+        b = blocks(r)
+        if not b or any(len(b & pb) / min(len(b), len(pb)) > max_shared for _, pb in picked):
+            continue
+        picked.append((r, b))
+    return [r for r, _ in picked[1:]]
+
+
 def safest_path(g: StreetGraph, start: tuple[float, float], end: tuple[float, float],
                 risk: pd.Series, safety: float = 1.0) -> Route:
     """Step 17: the lowest-risk path from start to end (lat, lon). safety = 0 = shortest path."""

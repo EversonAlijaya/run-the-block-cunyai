@@ -1,4 +1,4 @@
-// Suggestions under the "Start address" box while the runner types ("chelsea mar" ->
+// Up to 3 suggestions under the "Start address" box while the runner types ("chelsea mar" ->
 // Chelsea Market, "199 cham" -> 199 Chambers Street). They come from NYC's own address service
 // (GeoSearch autocomplete, NYC Planning Labs), the same one the planner uses, so a picked
 // suggestion is found word for word when the route is planned. Nothing picked? The planner
@@ -10,7 +10,7 @@
   const AUTOCOMPLETE_URL = "https://geosearch.planninglabs.nyc/v2/autocomplete";
   const MIN_CHARS = 3;     // fewer letters match too much to help
   const WAIT_MS = 250;     // wait for a pause in typing: one request per pause, not per key
-  const MAX_SHOWN = 5;
+  const MAX_SHOWN = 3;
 
   const input = document.getElementById("start");
   const list = document.getElementById("start-suggestions");

@@ -83,6 +83,8 @@ shortest loop of the same length. A CUNY AI Innovation Challenge project (BMCC).
   shortest loop (injury crashes passed, distance, main streets).
 - Never call a route or street "safe" or "dangerous". Say "fewer reported crashes", and give
   the data_limits caveat once.
+- To run it with Strava, Garmin, Komoot or a watch app, share gpx_download: a GPX file of the
+  loop to import there (Runna can then use the route from Strava).
 - Share open_in_run_the_block for the full map. google_maps_approx only approximates the loop
   (Google picks its own streets between a few points); route_points follows the loop's streets.
 - Where the chat shows the Run the Block map with the result, it already shows both loops and
@@ -124,6 +126,7 @@ class LoopPlan(TypedDict):
     summary: str
     counted: list[str]                  # the layers that shaped the route: crash, lighting, crime
     open_in_run_the_block: str
+    gpx_download: str                   # the loop as a GPX file (Strava, Garmin, Komoot, watches)
     google_maps_approx: str
     route_points: list[list[float]]     # [lat, lon] along the loop, every turn within ~4 m
     shortest_route_points: list[list[float]]  # [lat, lon] along the plain shortest loop
@@ -226,6 +229,16 @@ def _map_link(lat: float, lon: float, zoom: int) -> str:
     return f"{MAP_URL}?{urlencode({'lat': round(lat, 5), 'lng': round(lon, 5), 'z': zoom})}"
 
 
+def _gpx_link(name: str, lat: float, lon: float, km: float, when: datetime,
+              prefer_parks: bool, avoid_busy: bool) -> str:
+    """The route API's GET /route.gpx for this same loop (rtb/api.py): the planner is
+    deterministic, so the file follows the same streets as the loop in the answer."""
+    query = {"lat": round(lat, 6), "lon": round(lon, 6), "km": round(float(km), 2),
+             "time": when.strftime("%H:%M"), "name": name[:120]}
+    query.update({k: "true" for k, on in (("prefer_parks", prefer_parks), ("avoid_busy", avoid_busy)) if on})
+    return f"{PUBLIC_URL}/route.gpx?{urlencode(query)}"
+
+
 def _loop(r: dict) -> Loop:
     crime = r["risk"]["layers"].get("crime")
     return {
@@ -283,6 +296,7 @@ def plan_running_loop(
         "summary": str(result["explanation"]),
         "counted": [str(c) for c in ours["risk"]["counted"]],
         "open_in_run_the_block": _map_link(lat, lon, 15),
+        "gpx_download": _gpx_link(name, lat, lon, distance_km, when, prefer_parks, avoid_busy_roads),
         "google_maps_approx": _google_maps(ours["coordinates"]),
         "route_points": _points(ours["coordinates"]),
         "shortest_route_points": _points(short["coordinates"]),

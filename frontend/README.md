@@ -57,6 +57,13 @@ Runners use this in one hand while moving, so the map fills the screen:
 - Buttons and boxes are at least 44 px tall, and text boxes use 16 px text so iPhones don't
   zoom in when one is tapped.
 
+**Download GPX** (`gpx.js`, under each route in the details panel) saves the route on screen,
+or the route option picked, as a GPX file, written in the browser: nothing is sent anywhere.
+Where the browser can share files (phones), **Send to an app** opens the share sheet instead.
+A short note says how to use it in Strava (import into routes on strava.com), Runna (a public
+Strava route, then *Add Route*), Garmin Connect, Komoot or Suunto. The route API's
+`GET /route.gpx` writes the same file for the chatbot connector.
+
 **Use my location** (next to Start address, `ui.js`) fills the box with the address nearest
 the runner. The planner takes a start as an address, so the position goes to NYC's own
 address service (GeoSearch, by NYC Planning Labs, the one the planner already uses) and

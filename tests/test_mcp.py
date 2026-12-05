@@ -54,6 +54,13 @@ def test_plan_loop_after_dark_from_bmcc():
     assert out["google_maps_approx"].startswith("https://www.google.com/maps/dir/?api=1")
     assert 2 <= len(out["shortest_route_points"]) <= mcp_server.ROUTE_POINTS  # drawn on the map
     assert out["open_in_run_the_block"].startswith(mcp_server.MAP_URL + "?lat=")
+    # The loop as a GPX file, from the route API, for Strava, Garmin, Komoot or a watch.
+    from urllib.parse import parse_qs, urlsplit
+    link = urlsplit(out["gpx_download"])
+    assert out["gpx_download"].startswith(mcp_server.PUBLIC_URL + "/route.gpx?")
+    q = parse_qs(link.query)
+    assert q["time"] == ["21:00"] and q["km"] == ["3.0"] and q["name"] == [out["start"]["name"]]
+    assert float(q["lat"][0]) == pytest.approx(out["start"]["lat"]) and "prefer_parks" not in q
     assert "safe" not in out["summary"].lower().replace("unsafe", "")
     assert "not the same as safe" in out["data_limits"]
 
@@ -135,6 +142,7 @@ def test_map_page_is_one_self_contained_mcp_app():
     assert "ui/initialize" in html and "ui/notifications/tool-result" in html
     # The hour bar re-plans; the old Day / After dark (Día / Noche) buttons are gone.
     assert 'type="range" id="hour"' in html and "Drag to plan the same loop for another hour." in html
+    assert 'id="gpx"' in html and "d.gpx_download" in html  # the GPX button
     for gone in ("dayBtn", "darkBtn", "data-dark", "mode-group", "after_dark ="):
         assert gone not in html
     # Nothing loaded from elsewhere: no outside scripts, styles or fetches.

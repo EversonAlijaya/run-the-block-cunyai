@@ -173,6 +173,7 @@ button { font: inherit; color: inherit; }
       <button class="btn icon" id="expand" type="button" hidden>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       </button>
+      <button class="btn" id="gpx" type="button" hidden>GPX ↓</button>
       <button class="btn primary" id="open" type="button" hidden><span class="txt" id="open-txt"></span> ↗</button>
     </div>
   </header>
@@ -219,6 +220,7 @@ button { font: inherit; color: inherit; }
       via: "Via",
       ourLoop: "Our loop", shortestLoop: "Shortest loop", hotspots: "Crash hotspots",
       openMap: "Open full map", directions: "Google Maps (approx.)",
+      gpxTitle: "Download the loop as a GPX file for Strava, Garmin, Komoot or your watch",
       withinRadius: (m) => `injury crashes within ${m} m`,
       streetsListed: "streets listed", worst: "most on one street",
       crashes: "injury crashes", hurt: "people hurt", crime: "violent-crime reports",
@@ -248,6 +250,7 @@ button { font: inherit; color: inherit; }
       via: "Por",
       ourLoop: "Nuestro circuito", shortestLoop: "El más corto", hotspots: "Puntos con más choques",
       openMap: "Abrir el mapa", directions: "Google Maps (aprox.)",
+      gpxTitle: "Descarga el circuito como archivo GPX para Strava, Garmin, Komoot o tu reloj",
       withinRadius: (m) => `choques con heridos a menos de ${m} m`,
       streetsListed: "calles en la lista", worst: "en una sola calle",
       crashes: "choques con heridos", hurt: "personas heridas", crime: "denuncias de delitos violentos",
@@ -273,6 +276,8 @@ button { font: inherit; color: inherit; }
     $("limits").textContent = T.limits;
     $("open-txt").textContent = T.openMap;
     $("gmaps").textContent = T.directions;
+    $("gpx").title = T.gpxTitle;
+    $("gpx").setAttribute("aria-label", T.gpxTitle);
     $("hour-hint").textContent = T.dragHint;
   }
 
@@ -526,7 +531,7 @@ button { font: inherit; color: inherit; }
       if (all.length > 1) map.fitBounds(L.latLngBounds(all), { padding: [18, 18], maxZoom: 16 });
       else map.setView([d.start.lat, d.start.lon], 15);
     }
-    setLinks(mapLink(d, 15), d.google_maps_approx);
+    setLinks(mapLink(d, 15), d.google_maps_approx, d.gpx_download);
     setControls(d);
   }
 
@@ -573,12 +578,14 @@ button { font: inherit; color: inherit; }
       if (marker) { map.setView(marker.getLatLng(), Math.max(map.getZoom(), 16)); marker.openTooltip(); }
     };
     if (fit) map.fitBounds(L.latLng(d.place.lat, d.place.lon).toBounds(d.radius_m * 2.1), { padding: [10, 10] });
-    setLinks(mapLink(d, 16), null);
+    setLinks(mapLink(d, 16), null, null);
   }
 
-  function setLinks(mapUrl, gmaps) {
+  function setLinks(mapUrl, gmaps, gpxUrl) {
     $("open").hidden = !mapUrl;
     $("open").onclick = () => openLink(mapUrl);
+    $("gpx").hidden = !gpxUrl;
+    $("gpx").onclick = () => openLink(gpxUrl);  // the browser downloads it (rtb/api.py /route.gpx)
     $("gmaps").hidden = !gmaps;
     $("gmaps").setAttribute("href", gmaps || "#");
   }

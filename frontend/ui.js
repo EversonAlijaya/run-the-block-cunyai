@@ -607,7 +607,7 @@
     state.busy = true;
     const button = $("#find");
     button.disabled = true;
-    button.textContent = "Finding a safer route…";
+    button.textContent = "Finding your route…";
     $("#map-loading").hidden = false; // spinner over the map until the answer arrives
     document.dispatchEvent(new CustomEvent("rtb:planning"));
     showPlanMessage(["The first route in a new area takes a few seconds while its streets load."], false);

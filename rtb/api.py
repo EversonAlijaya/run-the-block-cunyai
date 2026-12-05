@@ -30,13 +30,14 @@ from datetime import datetime
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
 from rtb.mcp_server import MountedMCP
 from rtb.public_pages import router as public_pages
-from rtb.planner import plan, plan_for_app, prepare
+from rtb import gpx
+from rtb.planner import compare_routes, plan, plan_for_app, prepare
 from rtb.sun import NYC_TZ
 
 load_dotenv()  # read .env before /health reports which AI keys are set
@@ -120,6 +121,51 @@ def plan_route(
                     use_llm=ai)
     except ValueError as error:  # e.g. start point outside the loaded streets
         raise HTTPException(422, str(error)) from error
+
+
+# ---------- GET /route.gpx: our route as a file for Strava, Garmin, Komoot or a watch ----------
+@app.get("/route.gpx")
+def route_gpx(
+    lat: float = Query(..., ge=40.4, le=41.0),
+    lon: float = Query(..., ge=-74.3, le=-73.6),
+    km: float = Query(5.0, ge=1.0, le=13.0),
+    time: str | None = Query(None, pattern=r"^([01]?\d|2[0-3]):[0-5]\d$", description="HH:MM today"),
+    avoid_busy: bool = False,
+    prefer_parks: bool = False,
+    end_lat: float | None = Query(None, ge=40.4, le=41.0),
+    end_lon: float | None = Query(None, ge=-74.3, le=-73.6),
+    name: str | None = Query(None, max_length=120, description="The start's name, for the file's title"),
+    end_name: str | None = Query(None, max_length=120),
+) -> Response:
+    """The same route GET /plan gives for these settings, as a GPX file (rtb/gpx.py). The
+    chatbot connector links here (plan_running_loop's gpx_download), so a loop planned in a chat
+    can go to Strava, Garmin Connect, Komoot or a watch app; Runna can use it through Strava.
+    No AI calls: the planner's rules write the description."""
+    if (end_lat is None) != (end_lon is None):
+        raise HTTPException(400, "Send both end_lat and end_lon, or neither.")
+    when = None
+    if time:
+        h, m = (int(x) for x in time.split(":"))
+        when = datetime.now(NYC_TZ).replace(hour=h, minute=m, second=0, microsecond=0)
+    end = (end_lat, end_lon) if end_lat is not None else None
+    try:
+        result = plan(None, start=(lat, lon), km=km, when=when, avoid_busy=avoid_busy,
+                      prefer_parks=prefer_parks, start_name=name, end=end, end_name=end_name,
+                      use_llm=False, _keep=True)
+        ours, short = compare_routes(result)
+    except ValueError as error:  # e.g. a start on streets the team hasn't loaded
+        raise HTTPException(422, str(error)) from error
+    planned = datetime.fromisoformat(result["request"]["when"])
+    hour = (planned.hour + (1 if planned.minute >= 30 else 0)) % 24
+    ours_km, short_km = ours["length_m"] / 1000, short["length_m"] / 1000
+    title = gpx.gpx_name(name or "My start", ours_km, hour, end_name if end else None)
+    desc = (f"{ours['crashes_passed']} police-reported injury crashes on these streets, against "
+            f"{short['crashes_passed']} on the plain shortest {'route' if end else 'loop'} "
+            f"({ours_km:.1f} km vs {short_km:.1f} km). Planned with NYC Open Data. Fewer reported "
+            "crashes is not the same as safe.")
+    body = gpx.to_gpx(ours["coordinates"], name=title, description=desc)
+    return Response(body, media_type="application/gpx+xml",
+                    headers={"Content-Disposition": f'attachment; filename="{gpx.filename(title)}"'})
 
 
 # ---------- POST /plan: the app page's contract (frontend/README.md, "The /plan API") ----------

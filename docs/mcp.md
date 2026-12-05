@@ -15,7 +15,7 @@ and writes the answer; our server only runs the planner (code: `rtb/mcp_server.p
 
 | Tool | Asks for | Returns |
 |---|---|---|
-| `plan_running_loop` | `start` (landmark, park or address), `distance_km` (1–13), optional `time` (HH:MM today), `after_dark`, `prefer_parks`, `avoid_busy_roads` | Our loop and the plain shortest loop: km, minutes, main streets, injury crashes passed, streetlight complaints, violent-crime reports, risk score; a plain-English summary; both loops' paths (every turn, within about 4 m, at most 150 points each); a Google Maps walking link (approximate: Google picks its own streets between 3 points); the map link; data limits |
+| `plan_running_loop` | `start` (landmark, park or address), `distance_km` (1–13), optional `time` (HH:MM today; dark or not follows the hour and the real sunset, so for "tonight" the chatbot passes an hour such as 21:00), `prefer_parks`, `avoid_busy_roads` | Our loop and the plain shortest loop: km, minutes, main streets, injury crashes passed, streetlight complaints, violent-crime reports, risk score; the hour planned for and whether it's after sunset; a plain-English summary; both loops' paths (every turn, within about 4 m, at most 150 points each); a Google Maps walking link (approximate: Google picks its own streets between 3 points); the map link; `gpx_download`, the loop as a GPX file (from `GET /route.gpx`) for Strava, Garmin, Komoot or a watch app; data limits |
 | `crash_hotspots_near` | `place`, `radius_m` (200–2000), `top` (1–20) | The streets with the most police-reported crashes that hurt a pedestrian or cyclist (past ~2 years), people hurt, violent-crime reports per street, and where on each street the most crashes are (its worst block) |
 
 The server tells chatbots never to call a route "safe": they report "fewer reported crashes"
@@ -39,6 +39,8 @@ the conversation. Other chatbots get the same answer as text.
   The buttons and the bar show only where the chat lets a map call tools.
 - **Hotspots:** the search circle, an orange dot on each listed street's worst block (bigger =
   more crashes), and the ranked list; click a street to zoom to it.
+- **GPX ↓** (loops) downloads the loop as a GPX file, through the chat's link handling, to import into
+  Strava, Garmin Connect, Komoot or a watch app; Runna can then use the route from Strava.
 - **Open full map** opens the map site at the same spot; full screen where the chat offers it.
 - Follows the chat's light or dark theme and its fonts; Spanish when the chat is in Spanish.
 

@@ -1,6 +1,7 @@
 """Run with:  python -m pytest -q
 Uses the fake grid from rtb.data.synthetic_city, so it needs no database and no internet."""
 
+import json
 import re
 from datetime import datetime
 
@@ -466,6 +467,27 @@ def test_rules_summary_quotes_crash_counts_not_the_risk_score():
     assert "29%" not in text and "% fewer" not in text
     one = ai._rules_explain({**facts, "injury_crashes_passed": 1, "plain_route_injury_crashes_passed": 1})
     assert "as many reported crashes as the most direct loop: 1 police-reported injury crash" in one
+
+
+def test_reply_language_is_decided_in_code():
+    assert ai.reply_language("") == "English"
+    assert ai.reply_language("from Washington Square Park to Battery Park at 9pm") == "English"
+    assert ai.reply_language("5 km loop from Washington Square Park at 9pm") == "English"
+    assert ai.reply_language("3 mile run from BMCC tonight, avoid busy roads") == "English"
+    assert ai.reply_language("una ruta de 5 km desde Washington Square Park esta noche") == "Spanish"
+    assert ai.reply_language("quiero correr 3 millas cerca de BMCC") == "Spanish"
+    assert ai.reply_language("从华盛顿广场公园跑5公里") == "the language of the request"
+
+
+def test_explain_sends_the_reply_language(monkeypatch):
+    sent = {}
+    def fake_llm(system, user):
+        sent["system"], sent["user"] = system, json.loads(user)
+        return {"explanation": "ok"}, "gemini"
+    monkeypatch.setattr(ai, "_llm_json", fake_llm)
+    ai.explain_route({"route_km": 5}, "5 km loop from Washington Square Park at 9pm")
+    assert sent["user"]["reply_language"] == "English"
+    assert "reply_language" in sent["system"] and "Spanish" not in sent["system"]
 
 
 def test_no_park_bonus_after_dark_unless_asked(model, city):

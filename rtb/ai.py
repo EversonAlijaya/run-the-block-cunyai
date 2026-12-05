@@ -624,9 +624,8 @@ def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
 # ---------- 2. Route facts -> plain-English explanation (guide Step 23) ----------
 EXPLAIN_SYSTEM = """You explain a running route chosen by a route planner that avoids streets
 with many reported crashes. You get facts as JSON. Write 2 or 3 short sentences for the runner,
-in the same language as their request (English if there is no request): a request in Spanish
-gets a Spanish answer, even though the facts are in English. Use only the facts
-given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
+in the language named by reply_language (the facts are always in English; that does not change
+the language). Use only the facts given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
 crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
 If facts has an "end", the route runs one way from start to end: call it a route, not a loop.
 For crashes, give injury_crashes_passed against plain_route_injury_crashes_passed (the direct
@@ -677,10 +676,39 @@ def _rules_explain(facts: dict) -> str:
     return " ".join(parts)
 
 
+_SPANISH_WORDS = {"de", "desde", "hasta", "la", "el", "los", "las", "una", "un", "en", "por",
+                  "para", "con", "y", "ruta", "correr", "caminar", "carrera", "vuelta", "noche",
+                  "mañana", "tarde", "hoy", "esta", "millas", "parque", "parques", "cerca",
+                  "evitar", "evita", "calles", "quiero", "dame", "corro", "salgo"}
+_ENGLISH_WORDS = {"from", "to", "the", "a", "an", "at", "in", "near", "and", "with", "for",
+                  "loop", "run", "running", "walk", "route", "tonight", "today", "morning",
+                  "evening", "night", "mile", "miles", "avoid", "busy", "roads", "prefer",
+                  "parks", "park", "start", "end", "around", "me", "my", "i", "want"}
+
+
+def reply_language(text: str) -> str:
+    """The language to answer in, decided here rather than left to the model: the models
+    sometimes answered English requests in Spanish (Dec 5, 2026). English unless the request
+    reads as Spanish; other languages are named as "the language of the request"."""
+    text = (text or "").strip().lower()
+    if not text:
+        return "English"
+    words = [w.strip(".,!?¿¡:;()\"'") for w in text.split()]
+    es = sum(w in _SPANISH_WORDS for w in words) + 2 * sum(c in "ñ¿¡áéíóú" for c in text)
+    en = sum(w in _ENGLISH_WORDS for w in words)
+    if es > en:
+        return "Spanish"
+    if en == 0 and any(c.isalpha() and ord(c) > 127 for c in text):
+        return "the language of the request"
+    return "English"
+
+
 def explain_route(facts: dict, request_text: str = "", use_llm: bool = True) -> tuple[str, str]:
     """(explanation, who wrote it: 'gemini' / 'anthropic' / 'openai' / 'openrouter' / 'rules')."""
     if use_llm:
-        out, by = _llm_json(EXPLAIN_SYSTEM, json.dumps({"request": request_text, "facts": facts}))
+        out, by = _llm_json(EXPLAIN_SYSTEM, json.dumps({
+            "request": request_text, "reply_language": reply_language(request_text),
+            "facts": facts}, ensure_ascii=False))
         if isinstance(out, dict) and isinstance(out.get("explanation"), str) and out["explanation"].strip():
             return out["explanation"].strip(), by
     return _rules_explain(facts), "rules"

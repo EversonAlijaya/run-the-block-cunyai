@@ -53,6 +53,9 @@ with each other. Problems come back as `{"error": "..."}`.
 - `mode`: `"day"`, `"night"` or `"heat"`. Pressing After dark at noon plans for 9 PM tonight
   (and Daytime after dark plans for noon), so the crash timing matches the mode; the chosen
   time is in `request.time`.
+- `hour`: optional 0–23 from the page's time slider. Plans for that hour today and sets day or
+  dark by the real sunset (`is_dark`). Plans are per hour: without `hour`, now is rounded to the
+  nearest hour. A time in the text wins.
 - `risk.score` (0–100) and each layer's `value` (0–1) follow guide Step 12: per meter of street,
   ranked against the streets loaded around the start (0 = fewest reported problems, 1 = most),
   averaged along the route by length. `heat` is `null` until heat data is loaded.

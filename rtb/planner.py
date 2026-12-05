@@ -15,7 +15,7 @@ import pickle
 import re
 import threading
 from collections import OrderedDict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import numpy as np
@@ -410,9 +410,19 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
         except (TypeError, ValueError):
             raise ValueError("distance_km must be a number, like 5.")
     if not said.get("time_24h"):
-        when = now
-        if (mode == "dark") != is_dark(now):  # e.g. "After dark" pressed at noon
-            when = now.replace(hour=MODE_HOURS[mode], minute=0, second=0, microsecond=0)
+        # Plans are per hour: the time slider sends an hour, else now rounded to the nearest
+        # hour (9:57 PM plans for 10 PM, like the slider shows).
+        hour = body.get("hour")
+        if hour is not None:
+            if not (isinstance(hour, int) and 0 <= hour <= 23):
+                raise ValueError("hour must be a whole hour from 0 to 23.")
+            when = now.replace(hour=hour, minute=0, second=0, microsecond=0)
+            if mode != "heat":  # the slider's hour decides day or after dark, by real sunset
+                mode = "dark" if is_dark(when) else "day"
+        else:
+            when = (now + timedelta(minutes=30)).replace(minute=0, second=0, microsecond=0)
+            if (mode == "dark") != is_dark(when):  # e.g. "After dark" pressed at noon
+                when = when.replace(hour=MODE_HOURS[mode])
         kwargs["when"], kwargs["mode"] = when, mode
     if not said.get("prefer_parks"):
         kwargs["prefer_parks"] = bool(prefs.get("prefer_parks"))

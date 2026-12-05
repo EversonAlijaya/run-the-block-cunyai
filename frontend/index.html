@@ -88,6 +88,11 @@
     <div id="map-col">
       <div id="map-wrap">
         <div id="map"></div>
+        <div id="time-card" class="map-card">
+          <label for="hour" class="time-label">Run at <strong id="hour-value">–</strong></label>
+          <input type="range" id="hour" min="0" max="23" step="1" value="12" aria-describedby="hour-insight">
+          <p id="hour-insight">Drag to plan the same loop for another hour.</p>
+        </div>
         <div id="map-loading" role="status" hidden>
           <span class="spinner" aria-hidden="true"></span>Finding a safer route…
         </div>

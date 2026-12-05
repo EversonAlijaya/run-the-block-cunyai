@@ -136,6 +136,9 @@ class PlanIn(BaseModel):
     start: StartIn = StartIn()
     distance_km: float = Field(5, ge=1, le=13)
     mode: str = Field("day", pattern="^(day|night|dark|heat)$")
+    # The page's time slider: plan for this hour today (0-23). Day or after dark then follows
+    # the real sunset, not `mode`. None = now, rounded to the nearest hour.
+    hour: int | None = Field(None, ge=0, le=23)
     preferences: PreferencesIn = PreferencesIn()
 
 

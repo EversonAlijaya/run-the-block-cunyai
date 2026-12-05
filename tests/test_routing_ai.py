@@ -568,6 +568,32 @@ def test_app_reports_the_crime_layer_and_what_counted(monkeypatch):
         assert "dangerous" not in text and "safe" not in text.replace("safer", "")
 
 
+def test_time_slider_plans_per_hour(monkeypatch):
+    """The page's time slider sends an hour; day or after dark follows the real sunset."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RTB_SYNTHETIC", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    from rtb import planner
+    from rtb.api import app
+
+    base = {"text": None, "start": {"address": "BMCC"}, "distance_km": 2, "mode": "day"}
+    with TestClient(app) as client:
+        late = client.post("/plan?ai=false", json={**base, "hour": 22}).json()
+        noon = client.post("/plan?ai=false", json={**base, "mode": "night", "hour": 12}).json()
+        bad = client.post("/plan?ai=false", json={**base, "hour": 24})
+        typed = client.post("/plan?ai=false", json={**base, "text": "2 km from BMCC at 7am",
+                                                     "hour": 22}).json()
+        rounded = planner.plan_for_app({**base, "mode": "night"}, use_llm=False,
+                                       now=datetime(2026, 12, 4, 21, 57, tzinfo=NYC_TZ))
+    assert late["request"]["time"].startswith(datetime.now(NYC_TZ).strftime("%Y-%m-%d") + "T22:00")
+    assert late["request"]["mode"] == "night"        # 10 PM is dark, whatever `mode` said
+    assert noon["request"]["mode"] == "day" and "T12:00" in noon["request"]["time"]
+    assert bad.status_code == 422
+    assert "T07:00" in typed["request"]["time"]      # a time in the text wins over the slider
+    assert rounded["request"]["time"].startswith("2026-12-04T22:00")  # 9:57 PM -> 10 PM
+
+
 def test_crime_worries_in_text_dont_change_the_settings():
     # Crime's weight is set by the mode alone, so the parser has no crime setting.
     assert "avoid_crime" not in ai._rules_parse("5k from BMCC tonight, avoid muggings")

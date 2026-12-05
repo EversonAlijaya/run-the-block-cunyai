@@ -5,6 +5,10 @@ JavaScript around a Leaflet map. No build step and no npm: Leaflet and the `leaf
 plugin load from unpkg.
 
 - **Top:** Daytime / After dark buttons.
+- **Time slider** (top left of the map): plan the same loop for any hour of the day, one hour
+  at a time. Letting go re-plans; Daytime / After dark switch by the real sunset. The line under
+  it says how many percent fewer injury crashes and violent-crime reports the route passes than
+  the shortest loop at that hour.
 - **Left:** "Ask in plain English", start address, distance (3K / 5K / 10K / other),
   preferences, and **Find my route**.
 - **Middle:** the map. The route is a green line, the shortest
@@ -148,6 +152,10 @@ shape; the page doesn't use it.
   preferences) wins; the form fills in the rest.
 - `mode` is `"day"` or `"night"`. After dark pressed in daytime plans for 9 PM, and
   Daytime pressed at night plans for noon; the time used comes back in `request.time`.
+- `hour` (0–23, optional) is the time slider: plan for that hour today, with day or after dark
+  set by the real sunset instead of `mode`. A mode button sends `hour: null`, and the slider
+  follows `request.time`. Without an hour the planner rounds now to the nearest hour
+  (9:57 PM plans for 10 PM). A time typed in the text box wins over both.
 - Changing the mode or distance on a route already shown sends the form again with `text: null`.
 
 **Response:** `200` with JSON:

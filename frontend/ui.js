@@ -33,7 +33,8 @@
   const $ = (sel) => document.querySelector(sel);
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
-  const state = { mode: "day", km: 5, hasRoute: false, busy: false };
+  const state = { mode: "day", km: 5, hasRoute: false, busy: false,
+                  hour: 12, useHour: true, hourPending: false };
 
   // ---------- Route layers on the map ----------
   const shortestLine = L.polyline([], {
@@ -174,6 +175,8 @@
       start: { address },
       distance_km: selectedKm(),
       mode: state.mode,
+      // The time slider's hour, or null after a mode button (the planner picks the hour then).
+      hour: state.useHour ? state.hour : null,
       preferences: readPreferences(),
     };
   }
@@ -189,6 +192,58 @@
       if (box) box.checked = Boolean(on);
     }
     if (request.start && request.start.address) $("#start").value = request.start.address;
+    const hour = nycHour(request.time);
+    if (hour !== null) setHour(hour);
+  }
+
+  // ---------- Time slider ----------
+  // Plans are per hour. Dragging shows the hour; letting go re-plans for it, and the planner
+  // switches Daytime / After dark by the real sunset. A mode button lets the planner pick the
+  // hour again, and the slider follows the answer.
+  const hourLabel = (h) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
+  function setHour(h) {
+    state.hour = h;
+    $("#hour").value = String(h);
+    $("#hour-value").textContent = hourLabel(h);
+  }
+  // The hour a plan is for, in New York, rounded like the planner rounds (9:57 PM -> 10 PM).
+  function nycHour(iso) {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return null;
+    const [h, m] = d.toLocaleTimeString("en-US", { timeZone: "America/New_York", hourCycle: "h23",
+                                                   hour: "2-digit", minute: "2-digit" }).split(":").map(Number);
+    return (h + (m >= 30 ? 1 : 0)) % 24;
+  }
+  $("#hour").addEventListener("input", () => { $("#hour-value").textContent = hourLabel(Number($("#hour").value)); });
+  $("#hour").addEventListener("change", () => {
+    setHour(Number($("#hour").value));
+    state.useHour = true;
+    if (!state.hasRoute) return;
+    if (state.busy) state.hourPending = true; // plan for the last hour once this one is back
+    else findRoute(false);
+  });
+
+  // "At 10 PM: 40% fewer injury crashes and 25% fewer violent-crime reports than the shortest loop."
+  function renderHourInsight(plan) {
+    const el = $("#hour-insight");
+    const { route, shortest } = plan;
+    const hour = nycHour(plan.request.time);
+    if (!shortest || hour === null) { el.textContent = ""; return; }
+    const change = (ours, theirs, what) => {
+      if (!(theirs > 0)) return null; // no percentage of nothing
+      const pct = Math.round(((theirs - ours) / theirs) * 100);
+      if (pct === 0) return `as many ${what}`;
+      return `${Math.abs(pct)}% ${pct > 0 ? "fewer" : "more"} ${what}`;
+    };
+    const ourCrime = route.risk.layers.crime;
+    const theirCrime = shortest.risk.layers.crime;
+    const parts = [
+      change(route.crashes_passed, shortest.crashes_passed, "injury crashes"),
+      ourCrime && theirCrime ? change(ourCrime.count, theirCrime.count, "violent-crime reports") : null,
+    ].filter(Boolean);
+    el.textContent = parts.length
+      ? `At ${hourLabel(hour)}: ${parts.join(" and ")} than the shortest loop.`
+      : `At ${hourLabel(hour)}: the shortest loop passes no reported crashes or crime either.`;
   }
 
   // ---------- Right panel ----------
@@ -309,6 +364,7 @@
     }
     renderWeighting(route.risk, mode);
     renderOptions();
+    renderHourInsight(plan);
     $("#comparison-line").textContent = comparison ? comparisonSentence(comparison) : "";
   }
 
@@ -529,6 +585,10 @@
       button.disabled = false;
       button.textContent = "Find my route";
       $("#map-loading").hidden = true;
+      if (state.hourPending) { // the slider moved while planning
+        state.hourPending = false;
+        findRoute(false);
+      }
     }
   }
 
@@ -541,6 +601,7 @@
   $$(".mode").forEach((button) => button.addEventListener("click", () => {
     if (button.dataset.mode === state.mode) return;
     setMode(button.dataset.mode);
+    state.useHour = false; // the planner picks an hour for this mode; the slider follows
     if (state.hasRoute) findRoute(false);
   }));
 
@@ -555,6 +616,8 @@
   // Optional: ?mode=night&km=10&go plans a route right away; ?ask=... fills the text box first.
   const params = new URLSearchParams(window.location.search);
   setMode(MODE_NAMES[params.get("mode")] ? params.get("mode") : "day");
+  setHour(nycHour(new Date().toISOString()));
+  state.useHour = !params.has("mode"); // a ?mode= link plans for that mode, like the buttons
   if (Number(params.get("km")) > 0) setDistance(Number(params.get("km")));
   if (params.has("ask")) $("#ask").value = params.get("ask");
   if (params.has("go")) findRoute(true);

@@ -225,7 +225,8 @@ shape; the page doesn't use it.
   The page divides the crime count by the loop's length for "reports per km".
 - `weights`: how much each layer counted for this plan (`MODES` in `rtb/risk.py`: crime is
   x0.25 in daytime and x0.5 after dark; `crime` is `null` where no crime data is loaded,
-  `park_bonus` is doubled with Prefer parks). The "How this route is weighted" section shows them, so the page never
+  `park_bonus` is doubled with Prefer parks; after dark it is 0, since car-free paths empty out at
+  night, unless the runner ticks Prefer parks (−0.1)). The "How this route is weighted" section shows them, so the page never
   repeats numbers that live in `risk.py`. `crime_severity` is how much each NYPD offense counts
   (`CRIME_SEVERITY`), shown under "How reported crime counts".
 - `explanation` fills "Why this route"; `warnings` go in the strip under the map.

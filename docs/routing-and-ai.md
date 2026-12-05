@@ -32,7 +32,7 @@ result = plan(start=(lat, lon), km=5, mode="dark", prefer_parks=True)  # buttons
 | `request` | What we understood: `start_name`, `start` [lat, lon], `km`, `miles`, `when`, `mode`, `avoid_busy`, `prefer_parks`, `parsed_by` |
 | `route` | Our loop: `km`, `mean_risk`, `streets`, `coords` [[lat, lon], ...] for `folium.PolyLine` (green `#0B7A55`), `geojson` with a `risk` value per block |
 | `plain_route` | Same shape: the plain shortest loop. Show it grey and dashed |
-| `facts` | Step 19 facts for the right-hand panel: `route_km`, `minutes_at_6_min_per_km`, `risk_reduction_pct`, `crash_hotspots_avoided`, `park_and_greenway_km`, `running_tracks_passed`, `main_streets`, ... |
+| `facts` | Step 19 facts for the right-hand panel: `route_km`, `minutes_at_6_min_per_km`, `injury_crashes_passed` and `plain_route_injury_crashes_passed` (what the summary quotes), `risk_score_reduction_pct` (the drop in the average risk score, not a share of crashes), `crash_hotspots_avoided`, `park_and_greenway_km`, `running_tracks_passed`, `main_streets`, ... |
 | `explanation` | The "Why this route" text, in the language the runner typed |
 | `warnings` | Show under the map |
 

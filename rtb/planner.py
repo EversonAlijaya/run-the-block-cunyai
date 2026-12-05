@@ -24,7 +24,7 @@ import pandas as pd
 
 from rtb import ai
 from rtb.data import CACHE_DIR, CityData, load, load_area, load_from_db
-from rtb.risk import CRIME_SEVERITY, MODES, RiskModel, crime_weight
+from rtb.risk import CRIME_SEVERITY, MODES, RiskModel, crime_weight, park_bonus
 from rtb.router import (Route, StreetGraph, alternative_paths, distinct_alternatives, plan_loop,
                         safest_path)
 from rtb.sun import NYC_TZ, is_dark
@@ -291,7 +291,11 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
         "main_streets": readable_streets(route.streets, 6),
         "park_and_greenway_km": round(park_m / 1000, 1),
         "running_tracks_passed": _tracks_near(route, ctx["city"].tracks),
-        "risk_reduction_pct": round(reduction * 100),
+        # The drop in the route's average risk score (crashes + streetlights + crime, per
+        # block). Not a crash count: injury_crashes_passed says that.
+        "risk_score_reduction_pct": round(reduction * 100),
+        "injury_crashes_passed": _injury_crashes(model, route),
+        "plain_route_injury_crashes_passed": _injury_crashes(model, plain),
         "crash_hotspots_passed": len(safe_ids & model.hotspots),
         "plain_route_crash_hotspots_passed": len(set(plain.segment_ids) & model.hotspots),
         "crash_hotspots_avoided": len(set(plain.segment_ids) & model.hotspots - safe_ids),
@@ -306,6 +310,13 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
         facts["route_violent_crime_reports"] = _reports(model, route)
         facts["plain_route_violent_crime_reports"] = _reports(model, plain)
     return facts
+
+
+def _injury_crashes(model: RiskModel, route: Route) -> int:
+    """Crashes that hurt someone on foot or on a bike, on the streets of this route, each street
+    counted once (the same count as the app's crashes_passed, _app_route)."""
+    streets = {model.parent_street.get(sid, sid) for sid in route.segment_ids}
+    return int(model.injury_crashes.reindex(list(streets)).fillna(0).sum())
 
 
 def _reports(model: RiskModel, route: Route) -> int:
@@ -509,7 +520,7 @@ def compare_routes(result: dict, *, alternatives: bool = False) -> tuple:
             "crash": weights["crash"],
             "lighting": weights["lighting"],
             "crime": crime_weight(req["mode"]) if "crime" in ranks else None,
-            "park_bonus": weights["park_bonus"] * (2 if req["prefer_parks"] else 1),
+            "park_bonus": park_bonus(req["mode"], req["prefer_parks"]),
         },
         "crime_severity": dict(CRIME_SEVERITY) if "crime" in ranks else None,
     }

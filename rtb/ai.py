@@ -629,6 +629,9 @@ gets a Spanish answer, even though the facts are in English. Use only the facts
 given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
 crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
 If facts has an "end", the route runs one way from start to end: call it a route, not a loop.
+For crashes, give injury_crashes_passed against plain_route_injury_crashes_passed (the direct
+route). risk_score_reduction_pct is the drop in a risk score, not a share of crashes: never write
+it as "% fewer crashes".
 If crime_counted is true you may say the route passes fewer police reports of violent crime;
 never call a street or neighborhood dangerous, bad or safe.
 Answer as JSON: {"explanation": "..."}"""
@@ -638,9 +641,18 @@ def _rules_explain(facts: dict) -> str:
     """Backup template, built from the same facts, when no AI model answers."""
     kind = "route" if facts.get("end") else "loop"  # one way to an end point, or a loop
     where = f"from {facts['start']} to {facts['end']}" if facts.get("end") else f"from {facts['start']}"
+    ours, theirs = facts.get("injury_crashes_passed"), facts.get("plain_route_injury_crashes_passed")
+    if ours is not None and theirs is not None and theirs > ours:
+        crashes = (f"has fewer reported crashes than the most direct {kind}: {ours} police-reported "
+                   f"injury crash{'' if ours == 1 else 'es'}, against {theirs}")
+    elif ours is not None and theirs is not None:
+        crashes = (f"passes as many reported crashes as the most direct {kind}: {ours} "
+                   f"police-reported injury crash{'' if ours == 1 else 'es'}")
+    else:  # older facts without counts
+        crashes = (f"keeps to blocks with a {facts.get('risk_score_reduction_pct', 0)}% lower risk "
+                   f"score than the most direct {kind}")
     parts = [f"This {facts['route_km']} km {kind} {where} "
-             f"(about {facts['minutes_at_6_min_per_km']} minutes) keeps to blocks with "
-             f"{facts['risk_reduction_pct']}% fewer reported crashes than the most direct {kind}"]
+             f"(about {facts['minutes_at_6_min_per_km']} minutes) {crashes}"]
     if facts.get("avoided_streets"):
         parts[0] += f", skipping {', '.join(facts['avoided_streets'][:2])}"
     parts[0] += "."

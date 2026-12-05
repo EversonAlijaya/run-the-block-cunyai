@@ -458,7 +458,9 @@
     bonusName.textContent = WEIGHT_NAMES.park_bonus;
     const bonusValue = document.createElement("span");
     bonusValue.className = "weight-value";
-    bonusValue.textContent = `${num(weights.park_bonus).replace("-", "−")} (a bonus: no cars)`;
+    bonusValue.textContent = weights.park_bonus === 0
+      ? "none after dark (paths empty out at night)"
+      : `${num(weights.park_bonus).replace("-", "−")} (a bonus: no cars)`;
     bonus.append(bonusName, bonusValue);
     items.push(bonus);
     $("#weights").replaceChildren(...items);

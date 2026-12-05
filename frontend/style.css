@@ -276,6 +276,9 @@ textarea:focus, input:focus, button:focus-visible {
 .leaflet-container { background: var(--map-bg); }
 /* Heat layers stay in the background, under the route. */
 .leaflet-heatmap-layer { opacity: 0.75; }
+/* The heat is drawn over the route lines: let taps through, so the faded other routes stay
+   tappable with a heat layer on. */
+.leaflet-heatmap-layer { pointer-events: none; }
 
 .map-card {
   position: absolute;

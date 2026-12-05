@@ -326,6 +326,42 @@ def _app_route(route: Route, ctx: dict, ranks: dict, hour: int, counted: list[st
     }
 
 
+def compare_routes(result: dict) -> tuple[dict, dict]:
+    """Our loop and the plain shortest loop in the app's shape (counts, layer values, weights),
+    from plan(..., _keep=True). Used by plan_for_app and the MCP server (rtb/mcp_server.py)."""
+    route, plain, ctx, hour, risk = result.pop("_internal")
+
+    model: RiskModel = ctx["model"]
+    lengths = model.segments["length_m"]
+    ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
+             "lighting": _length_weighted_rank(model.light_index, lengths),
+             "total": _length_weighted_rank(risk, lengths)}
+    if getattr(model, "has_crime", False):
+        ranks["crime"] = _length_weighted_rank(model.crime_index[hour], lengths)
+    req = result["request"]
+    weights = MODES[req["mode"]]
+    counted = [name for name in ("crash", "lighting") if weights[name] > 0]
+    if "crime" in ranks and crime_weight(req["mode"]) > 0:
+        counted.append("crime")
+    ours = _app_route(route, ctx, ranks, hour, counted)
+    short = _app_route(plain, ctx, ranks, hour, counted)
+    # The weights this plan actually used, so the page can show how the route was weighted
+    # (risk.py: risk = crash x crash index + lighting x light index + crime x crime index,
+    # plus the park bonus on car-free paths). crime is None where no crime data is loaded.
+    weighting = {
+        "weights": {
+            "crash": weights["crash"],
+            "lighting": weights["lighting"],
+            "crime": crime_weight(req["mode"]) if "crime" in ranks else None,
+            "park_bonus": weights["park_bonus"] * (2 if req["prefer_parks"] else 1),
+        },
+        "crime_severity": dict(CRIME_SEVERITY) if "crime" in ranks else None,
+    }
+    for r in (ours, short):
+        r["risk"].update(weighting)
+    return ours, short
+
+
 def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = None) -> dict:
     """POST /plan for the app page. Text, when given, wins over the form fields (README)."""
     text = (body.get("text") or "").strip() or None
@@ -361,36 +397,8 @@ def plan_for_app(body: dict, *, use_llm: bool = True, now: datetime | None = Non
     if "start" in kwargs:
         kwargs["start_name"] = name
     result = plan(text, use_llm=use_llm, _keep=True, **kwargs)
-    route, plain, ctx, hour, risk = result.pop("_internal")
-
-    model: RiskModel = ctx["model"]
-    lengths = model.segments["length_m"]
-    ranks = {"crash": _length_weighted_rank(model.crash_index[hour], lengths),
-             "lighting": _length_weighted_rank(model.light_index, lengths),
-             "total": _length_weighted_rank(risk, lengths)}
-    if getattr(model, "has_crime", False):
-        ranks["crime"] = _length_weighted_rank(model.crime_index[hour], lengths)
+    ours, short = compare_routes(result)
     req = result["request"]
-    weights = MODES[req["mode"]]
-    counted = [name for name in ("crash", "lighting") if weights[name] > 0]
-    if "crime" in ranks and crime_weight(req["mode"]) > 0:
-        counted.append("crime")
-    ours = _app_route(route, ctx, ranks, hour, counted)
-    short = _app_route(plain, ctx, ranks, hour, counted)
-    # The weights this plan actually used, so the page can show how the route was weighted
-    # (risk.py: risk = crash x crash index + lighting x light index + crime x crime index,
-    # plus the park bonus on car-free paths). crime is None where no crime data is loaded.
-    weighting = {
-        "weights": {
-            "crash": weights["crash"],
-            "lighting": weights["lighting"],
-            "crime": crime_weight(req["mode"]) if "crime" in ranks else None,
-            "park_bonus": weights["park_bonus"] * (2 if req["prefer_parks"] else 1),
-        },
-        "crime_severity": dict(CRIME_SEVERITY) if "crime" in ranks else None,
-    }
-    for r in (ours, short):
-        r["risk"].update(weighting)
     end_at_track = bool(prefs.get("end_at_track")) or bool(said.get("end_at_track"))
     warnings = notes + result["warnings"]
     if end_at_track and not any("track" in w.lower() for w in warnings):

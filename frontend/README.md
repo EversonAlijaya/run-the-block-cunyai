@@ -28,7 +28,7 @@ night `#364FC7`, errors `#C92A2A`.
 (`localStorage`, key `rtb-theme`; clear the site's data to follow the device again). Light
 mode shows OpenStreetMap's standard tiles in full colour. `app.js` sets `data-theme="dark"` on `<html>`; the
 colours live in CSS variables at the top of `style.css`, and dark mode only overrides those.
-The map turns dark with a CSS filter on the same tiles, and the route lines switch colour in
+The map turns dark with a CSS filter on each of the same tiles, and the route lines switch colour in
 `ui.js`. (CARTO's "Voyager" tiles were tried first; they now need an API key.)
 
 **On a phone** (screens up to 960 px wide; `mobile.js` and the "Phones" part of `style.css`).
@@ -39,14 +39,29 @@ Runners use this in one hand while moving, so the map fills the screen:
 - A bar along the bottom shows the route in one line ("4.6 km · 28 min · risk 15") with
   **Details** and **Edit** buttons. Before the first route it has one button, **Plan a route**.
 - Pressing **Find my route** puts the form away at once, so the map shows, with a spinner
-  and "Finding a safer route…" over it. When the route arrives the map fits to it and the
-  bar shows the summary. If the planner answers with an error, the form comes back with
-  the message.
+  and "Finding a safer route…" over it. When the route arrives the map fits tightly to the
+  route alone (clear of the banner at the top and the buttons at the bottom) and the bar
+  shows the summary. If the planner answers with an error, the form comes back with the
+  message.
+- The page itself never moves: it is fixed to the screen, a pinch or double tap off the map
+  does nothing, and if an iPhone slides the page anyway (the keyboard), it is put back.
+- Opening the layers menu hides the Dark mode button and the Follow me readout, which share
+  its corner, until it closes.
 - **Follow me** is a large button by the thumb, and its readout runs across the top of the map.
 - The legend starts as a small **Legend** button so it doesn't cover the route. Loading errors
   still show.
 - Buttons and boxes are at least 44 px tall, and text boxes use 16 px text so iPhones don't
   zoom in when one is tapped.
+
+**Use my location** (next to Start address, `ui.js`) fills the box with the address nearest
+the runner. The planner takes a start as an address, so the position goes to NYC's own
+address service (GeoSearch, by NYC Planning Labs, the one the planner already uses) and
+nowhere else. It needs `https://` and works in the five boroughs only.
+
+**A planner message the page rewords.** The planner answers some long loops with "That start
+point is more than 300 m from any loaded street" although the start is fine (12 and 13 km
+from BMCC; 11 km works). `ui.js` shows "The planner couldn't build a 13 km loop from this
+start. Try a shorter distance…" instead. The cause is in `rtb/`.
 
 `ui.js` tells `mobile.js` what the planner is doing with three events on `document`:
 `rtb:planning`, `rtb:route` (the plan is in `event.detail`) and `rtb:plan-failed`.

@@ -9,7 +9,7 @@
 //   rtb:plan-failed  the planner answered with an error (shown in the form)
 
 (() => { // own scope: share only through window.RTB
-  const { map } = window.RTB;
+  const { map, layersControl } = window.RTB;
   const phone = window.matchMedia("(max-width: 960px)");
   const body = document.body;
   const planner = document.getElementById("planner");
@@ -78,6 +78,39 @@
     legendToggle.textContent = open ? "Hide legend" : "Legend";
   }
   legendToggle.addEventListener("click", () => setLegend(legend.classList.contains("collapsed")));
+
+  // ---------- The layers menu ----------
+  // Open, it would sit under the Follow me readout and the Dark mode button (same corner).
+  // While it is open those two step aside (style.css, "layers-open").
+  const layersBox = layersControl.getContainer();
+  new MutationObserver(() => {
+    body.classList.toggle("layers-open", layersBox.classList.contains("leaflet-control-layers-expanded"));
+  }).observe(layersBox, { attributes: true, attributeFilter: ["class"] });
+
+  // ---------- Keep the page itself still ----------
+  // The page is one fixed screen: only the map and the sheets move. iPhones can still slide
+  // or zoom the page itself (a pinch on a bar, the keyboard opening on a text box), which
+  // leaves the map shifted sideways with a strip of background showing. Put it back.
+  function typing() {
+    const el = document.activeElement;
+    return Boolean(el && /^(INPUT|TEXTAREA)$/.test(el.tagName));
+  }
+  function pinPage() {
+    if (!phone.matches) return;
+    // While a text box is in use the phone may need the page moved up to show it: only undo
+    // sideways movement then.
+    const keepY = typing();
+    if (window.scrollX || (!keepY && window.scrollY)) window.scrollTo(0, keepY ? window.scrollY : 0);
+    for (const el of [document.documentElement, body, document.getElementById("layout")]) {
+      if (el.scrollLeft) el.scrollLeft = 0;
+      if (!keepY && el.scrollTop) el.scrollTop = 0;
+    }
+  }
+  window.addEventListener("scroll", pinPage, { passive: true });
+  document.addEventListener("focusout", () => setTimeout(pinPage, 100)); // keyboard closing
+  if (window.visualViewport) window.visualViewport.addEventListener("resize", pinPage);
+  // Safari only: a pinch that starts off the map would zoom the whole page.
+  document.addEventListener("gesturestart", (event) => { if (phone.matches) event.preventDefault(); });
 
   // ---------- Start, and when the screen changes size (a phone turned sideways) ----------
   phone.addEventListener("change", () => setSheet(body.dataset.sheet || "plan"));

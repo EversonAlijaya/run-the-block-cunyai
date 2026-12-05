@@ -163,6 +163,26 @@ textarea, input[type="text"], input[type="number"] {
   background: var(--field-bg);
 }
 ::placeholder { color: var(--muted); opacity: 1; }
+/* The start address with "Use my location" beside it. */
+.start-row { display: flex; flex-wrap: wrap; gap: 6px; } /* a narrow column: button below */
+.start-row input { flex: 1 1 170px; min-width: 0; }
+.field-btn {
+  flex: none;
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--field-border);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--route-text);
+  font: inherit;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.field-btn:disabled { opacity: 0.6; cursor: default; }
+.field-note { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
+.field-note[hidden] { display: none; }
+.field-note.error { color: var(--heat); }
 textarea { resize: vertical; }
 textarea:focus, input:focus, button:focus-visible {
   outline: 2px solid var(--route);
@@ -250,7 +270,9 @@ textarea:focus, input:focus, button:focus-visible {
 #map { position: absolute; inset: 0; }
 
 /* The basemap is colourful in light mode; dark mode turns it grey and dark with a filter. */
-.basemap { filter: var(--basemap-filter); }
+/* Each tile is filtered on its own, not the whole moving layer: Safari on iPhone can leave
+   a strip of one big filtered layer unpainted. */
+.basemap .leaflet-tile { filter: var(--basemap-filter); }
 .leaflet-container { background: var(--map-bg); }
 /* Heat layers stay in the background, under the route. */
 .leaflet-heatmap-layer { opacity: 0.75; }
@@ -532,8 +554,14 @@ textarea:focus, input:focus, button:focus-visible {
    A bar along the bottom shows the route in one line and opens either sheet. */
 @media (max-width: 960px) {
   :root { --bar-h: calc(60px + env(safe-area-inset-bottom, 0px)); }
-  html, body { overflow: hidden; }            /* the page itself never scrolls: sheets do */
-  body { height: 100vh; height: 100dvh; }     /* dvh: what is left when the browser's bars show */
+  html, body { overflow: hidden; overscroll-behavior: none; }  /* the page never scrolls: sheets do */
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  /* Fixed to the screen, so nothing (the keyboard, a stray swipe) can slide the page sideways. */
+  body { position: fixed; top: 0; left: 0; width: 100%; height: 100vh; height: 100dvh; }
+  /* A pinch or double tap anywhere but the map would zoom the whole page and leave it
+     shifted. The bars and buttons take taps only; the sheets also scroll up and down. */
+  #topbar, #sheet-bar, #map-legend, .map-btn, #follow-status, #map-loading, #map-warnings { touch-action: none; }
+  #planner, #results { touch-action: pan-y; }
 
   /* Top bar: one row. The logo stands in for the name; the three modes share the rest. */
   #topbar {
@@ -549,8 +577,8 @@ textarea:focus, input:focus, button:focus-visible {
   .mode { flex: 1; min-height: 40px; padding: 8px 4px; font-size: 13px; white-space: nowrap; }
 
   /* The map takes everything between the top bar and the bottom bar. */
-  #layout { display: block; position: relative; }
-  #map-col { position: absolute; inset: 0; padding-bottom: var(--bar-h); }
+  #layout { display: block; position: relative; overflow: hidden; overflow: clip; }
+  #map-col { position: absolute; inset: 0; padding-bottom: var(--bar-h); overflow: hidden; overflow: clip; }
   .leaflet-control-zoom { display: none; }    /* pinch to zoom; frees the top of the map */
 
   /* The two sheets. */
@@ -679,6 +707,14 @@ textarea:focus, input:focus, button:focus-visible {
     font-weight: 700;
     cursor: pointer;
   }
+  /* The layers menu, open: above everything on the map, and the two things that share its
+     corner step aside (mobile.js sets "layers-open"). */
+  .leaflet-top.leaflet-right { z-index: 1003; }
+  .leaflet-control-layers-expanded { font-size: 15px; }
+  .leaflet-control-layers-expanded label { padding: 5px 2px; }
+  body.layers-open #theme-toggle, body.layers-open #follow-status { visibility: hidden; }
+  .start-row .field-btn { min-height: 46px; font-size: 15px; }
+  .field-note { font-size: 14px; }
   #map-legend.collapsed { padding: 2px 8px; }
   #map-legend.collapsed .legend-row { display: none; }   /* errors (#message) still show */
   #map-legend:not(.collapsed) { z-index: 1001; }          /* open: over the Follow me button */

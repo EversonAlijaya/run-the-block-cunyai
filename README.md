@@ -57,8 +57,12 @@ Who can read what (each loader sets this up again whenever it rebuilds its table
 
 | Table | Website (public anon key) | Read-only team logins (`READ_ONLY_LOGINS`, e.g. Luigui's route planner) |
 | --- | --- | --- |
-| `crashes`, `streetlight_complaints`, `crime_complaints` | read only (`allow_public_read`) | read only |
+| `crashes`, `streetlight_complaints`, `crime_complaints`, `map_points` | read only (`allow_public_read`) | read only |
 | `street_segments`, `running_tracks` | no access (`allow_team_read`) | read only |
+
+`map_points` holds each map layer as one ready-made list of points (`build_map_points` in
+`scripts/common.py`), so the map loads a layer in one request. The crash, streetlight and crime
+loaders rebuild their list at the end of every load, in the same transaction.
 
 Row level security is on for every table, and nobody but the loaders can change data. A new
 loader should call one of those two functions from `scripts/common.py` after CREATE TABLE:

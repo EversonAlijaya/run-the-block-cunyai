@@ -11,6 +11,7 @@ const LAYERS = [
     orderBy: "collision_id", // the primary key: a stable order, so pages never overlap
     // Only crashes that injured or killed a pedestrian or cyclist: the ones that matter for
     // runners, and about 26k rows instead of ~165k, so the map loads much faster.
+    // Keep in step with INJURY_FILTER in scripts/common.py, which builds the stored list.
     filters: {
       or: "(number_of_pedestrians_injured.gt.0,number_of_pedestrians_killed.gt.0," +
           "number_of_cyclist_injured.gt.0,number_of_cyclist_killed.gt.0)",
@@ -306,6 +307,36 @@ async function fetchWithRetry(url, options) {
   }
 }
 
+// New publishable keys (sb_publishable_...) go on the apikey header only: they are not
+// JWTs, and Supabase rejects them as "Authorization: Bearer". The legacy anon key is a
+// JWT (starts with "eyJ") and is sent on both, as Supabase expects for that key.
+function apiHeaders(config) {
+  const headers = { apikey: config.key };
+  if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
+  return headers;
+}
+
+// The whole layer in one request: the loaders store each layer as one list of [lat, lng]
+// pairs in the map_points table (scripts/common.py, build_map_points), with the same rows
+// and order as the pages below. Paging took ~160 requests per visit and kept Supabase's
+// small database so busy that pages timed out. Returns null if the list isn't there (an
+// older database) or anything is off, and the caller pages through the table as before.
+async function fetchStoredPoints(config, layer) {
+  const params = new URLSearchParams({ select: "point_count,points", layer: `eq.${layer.key}` });
+  try {
+    const response = await fetch(`${config.url}/rest/v1/map_points?${params}`,
+                                 { headers: apiHeaders(config) });
+    if (!response.ok) return null;
+    const [row] = await response.json();
+    if (!row || !Array.isArray(row.points) || row.points.length !== row.point_count) return null;
+    // The same shape as the pages' rows, so nothing after this changes.
+    return row.points.map(([latitude, longitude]) => ({ latitude, longitude }));
+  } catch (err) {
+    console.warn(`map_points ${layer.key}: ${err.message}; loading page by page`);
+    return null;
+  }
+}
+
 async function fetchPage(config, layer, offset, countRows) {
   const params = new URLSearchParams({
     select: "latitude,longitude",
@@ -314,11 +345,7 @@ async function fetchPage(config, layer, offset, countRows) {
     limit: String(PAGE_SIZE),
     offset: String(offset),
   });
-  // New publishable keys (sb_publishable_...) go on the apikey header only: they are not
-  // JWTs, and Supabase rejects them as "Authorization: Bearer". The legacy anon key is a
-  // JWT (starts with "eyJ") and is sent on both, as Supabase expects for that key.
-  const headers = { apikey: config.key };
-  if (config.key.startsWith("eyJ")) headers.Authorization = `Bearer ${config.key}`;
+  const headers = apiHeaders(config);
   if (countRows) headers.Prefer = "count=exact"; // ask for the total once, on the first page
 
   const response = await fetchWithRetry(`${config.url}/rest/v1/${layer.table}?${params}`, { headers });
@@ -337,6 +364,11 @@ async function fetchPage(config, layer, offset, countRows) {
 }
 
 async function fetchAllPoints(config, layer, onProgress) {
+  const stored = await fetchStoredPoints(config, layer);
+  if (stored) {
+    onProgress(stored.length, stored.length);
+    return stored;
+  }
   const first = await fetchPage(config, layer, 0, true);
   const points = first.rows;
   // Supabase may be set to send fewer rows than we asked for; use what it actually sent.

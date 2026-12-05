@@ -202,6 +202,53 @@ def add_map_index(conn, table: str, key: str, filter_columns: tuple[str, ...] = 
     conn.execute(text(f"CREATE INDEX IF NOT EXISTS {table}_map_idx ON {table} ({key}) INCLUDE ({columns})"))
 
 
+# ---------- Ready-made point lists for the map ----------
+# The map (frontend/app.js) used to page through each layer 1,000 rows at a time: about 160
+# requests per page view, which kept Supabase's small free database short of CPU and made
+# pages time out. Each loader now stores its layer as one list in map_points, and the map reads
+# a layer in one request (falling back to paging if the list is missing).
+MAP_POINTS_TABLE = "map_points"
+MAP_POINTS_OWNER = "common.py"  # shared by the loaders, so marked as made by this file
+INJURY_FILTER = ("number_of_pedestrians_injured > 0 OR number_of_pedestrians_killed > 0 OR "
+                 "number_of_cyclist_injured > 0 OR number_of_cyclist_killed > 0")
+# Map layer key (LAYERS in frontend/app.js) -> (table, order, filter). The same rows, in the
+# same order, as the map's paged requests: the crash filter matches LAYERS[0].filters there.
+MAP_LAYERS = {
+    "crashes": ("crashes", "collision_id", INJURY_FILTER),
+    "lights": ("streetlight_complaints", "unique_key", None),
+    "crime": ("crime_complaints", "complaint_id", None),
+}
+
+
+def build_map_points(conn, layer: str) -> None:
+    """Store map layer `layer` as one list of [latitude, longitude] pairs in map_points.
+    Call it at the end of a load, in the same transaction, so the list is never out of date.
+    The numbers are written exactly as the API writes them (no rounding)."""
+    table, order, where = MAP_LAYERS[layer]
+    if not table_exists(conn, MAP_POINTS_TABLE):
+        conn.execute(text(f"""CREATE TABLE {MAP_POINTS_TABLE} (
+            layer TEXT PRIMARY KEY,
+            point_count INTEGER NOT NULL,
+            points JSON NOT NULL,           -- [[lat, lng], ...], ordered like the map's pages
+            built_at TIMESTAMPTZ NOT NULL DEFAULT now())"""))
+        mark_ours(conn, MAP_POINTS_TABLE, MAP_POINTS_OWNER)
+        allow_public_read(conn, MAP_POINTS_TABLE)  # the map reads it with the public key
+    else:
+        check_ours(conn, MAP_POINTS_TABLE, MAP_POINTS_OWNER)
+    conn.execute(text(f"""
+        INSERT INTO {MAP_POINTS_TABLE} (layer, point_count, points, built_at)
+        SELECT :layer, COUNT(*),
+               COALESCE(json_agg(json_build_array(latitude, longitude) ORDER BY {order}), '[]'),
+               now()
+        FROM {table} WHERE {where or "TRUE"}
+        ON CONFLICT (layer) DO UPDATE
+        SET point_count = EXCLUDED.point_count, points = EXCLUDED.points, built_at = EXCLUDED.built_at
+    """), {"layer": layer})
+    count = conn.execute(text(f"SELECT point_count FROM {MAP_POINTS_TABLE} WHERE layer = :l"),
+                         {"l": layer}).scalar()
+    print(f"  map_points: {layer} list rebuilt ({count:,} points)")
+
+
 def add_segment_columns(conn, table: str) -> None:
     """Columns every point table has, so it can be matched to street_segments."""
     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS segment_id TEXT"))

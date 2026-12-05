@@ -226,7 +226,12 @@ outside the streets the database has loaded so far).
 
 ## How the heat layers load
 
-- The page asks Supabase's built-in web API (PostgREST) for only `latitude` and `longitude`
+- Each layer loads in **one request**: the `map_points` table holds the layer as one list of
+  `[lat, lng]` pairs, the same rows and order as the paged requests below (built by the
+  loaders, `build_map_points` in `scripts/common.py`). About 0.5 s per layer. Paging took ~160
+  requests per visit and kept Supabase's small database so busy that pages timed out.
+- If that list is missing or doesn't add up, the layer falls back to paging: the page asks
+  Supabase's built-in web API (PostgREST) for only `latitude` and `longitude`
   of each row, 1,000 rows per request, six requests at a time. Only the layers on screen
   load: the crash layer (~27 requests) at start, the streetlight layer (~71 requests) the
   first time After dark (or its layers-button entry) turns it on. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),

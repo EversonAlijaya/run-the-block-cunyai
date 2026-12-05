@@ -4,7 +4,7 @@ The app page from Part 6 of the build guide (Steps 24 to 27), as plain HTML, CSS
 JavaScript around a Leaflet map. No build step and no npm: Leaflet and the `leaflet.heat`
 plugin load from unpkg.
 
-- **Top:** Daytime / After dark / Heat advisory buttons.
+- **Top:** Daytime / After dark buttons.
 - **Left:** "Ask in plain English", start address, distance (3K / 5K / 10K / other),
   preferences, and **Find my route**.
 - **Middle:** the map. The route is a green line, the shortest
@@ -16,11 +16,11 @@ plugin load from unpkg.
     (~70,500 rows), shown in After dark mode;
   - violent-crime reports (plum): NYPD complaints from `crime_complaints`, off unless turned
     on in the layers menu (they partly measure policing; see the Data limits box).
-- **Right:** the route risk score (0–100), a bar per layer (crashes, dark streets, heat),
+- **Right:** the route risk score (0–100), a bar per layer (crashes, dark streets, reported crime),
   "Why this route", the comparison with the shortest loop, and the "Data limits" box.
 
 Colours (guide Step 27): header `#141A1F`, route `#0B7A55`, crashes `#E8590C`,
-night `#364FC7`, heat `#C92A2A`.
+night `#364FC7`, errors `#C92A2A`.
 
 **Light and dark mode.** The page follows each device's own light or dark setting
 (`prefers-color-scheme`) and switches live when that changes, until someone presses the
@@ -124,7 +124,7 @@ shape; the page doesn't use it.
 
 - `text` is the "Ask in plain English" box, or `null`. What it says (start, distance, time,
   preferences) wins; the form fills in the rest.
-- `mode` is `"day"`, `"night"` or `"heat"`. After dark pressed in daytime plans for 9 PM, and
+- `mode` is `"day"` or `"night"`. After dark pressed in daytime plans for 9 PM, and
   Daytime pressed at night plans for noon; the time used comes back in `request.time`.
 - Changing the mode or distance on a route already shown sends the form again with `text: null`.
 
@@ -172,7 +172,7 @@ shape; the page doesn't use it.
   dashed line.
 - `risk.score` (0–100) and each layer's `value` (0–1) rank the route's streets, per meter,
   against the streets loaded around the start (guide Step 12): 0 = fewest reported problems.
-  `heat` is `null` until heat data is loaded. Layers the mode doesn't use are greyed out.
+  `heat` is always `null` (no heat data; the page doesn't show it). Layers the mode doesn't use are greyed out.
 - `crashes_passed` / `count`: crashes that hurt a pedestrian or cyclist (and 311 streetlight
   complaints, and violent-crime reports) on the streets the loop uses, each street counted once.
   The page divides the crime count by the loop's length for "reports per km".

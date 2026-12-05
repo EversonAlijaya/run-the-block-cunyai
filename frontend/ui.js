@@ -10,10 +10,10 @@
   };
   const theme = window.RTB.theme;
   const colors = () => COLORS[theme.isDark() ? "dark" : "light"];
-  const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
+  const MODE_NAMES = { day: "Daytime", night: "After dark" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
-  const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"], heat: ["crash"] };
+  const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"] };
   const MISSING = { crime: "No crime data for this area" };
   // How the weights are shown (route.risk.weights comes from the planner, rtb/risk.py).
   const WEIGHT_NAMES = { crash: "Crashes", lighting: "Dark streets", crime: "Reported crime",

@@ -121,7 +121,6 @@ body {
 .mode:hover { color: #fff; }
 .mode[aria-checked="true"][data-mode="day"]   { background: var(--route); color: #fff; }
 .mode[aria-checked="true"][data-mode="night"] { background: var(--night); color: #fff; }
-.mode[aria-checked="true"][data-mode="heat"]  { background: var(--heat); color: #fff; }
 
 /* ---------- Three columns ---------- */
 #layout {

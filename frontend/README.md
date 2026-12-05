@@ -87,7 +87,7 @@ opens a sheet asking "Call 911?" with a big **Call 911** link (`tel:911`) and **
   read to the dispatcher. That shows by itself only when location is already allowed (or
   Follow me is running); otherwise there is a **Show my location** button, so opening the
   sheet never makes the browser ask.
-- `sos.js` builds its own button and sheet; `index.html` only has the script tag.
+- `sos.js` builds its own button and sheet; `map.html` only has the script tag.
 - When testing, check the link's `href`; never tap it.
 
 **Follow me** (`follow.js`). The button on the map shows the runner's live position as a blue
@@ -142,13 +142,16 @@ layers fail on their own without stopping the routes, for example with "permissi
 
 ### Link to a view
 
+The site's root (`index.html`) is the front page; the map is `map.html`. A root link with
+settings (`/?lat=...`, `/?ask=...&go`) is forwarded to `map.html`, so older links still open the map.
+
 Optional URL settings, for example:
 
-- `index.html?km=10&go`: pick 10 km and plan a route right away (an old `?mode=night` link
+- `map.html?km=10&go`: pick 10 km and plan a route right away (an old `?mode=night` link
   still plans for a dark hour, 9 PM, and the slider follows)
-- `index.html?ask=5k%20from%20Prospect%20Park%20tonight&go`: plan from a plain-English request
-- `index.html?lat=40.718&lng=-74.012&z=15`: start zoomed in on BMCC
-- `index.html?show=lights` or `?show=crashes,lights`: which heat layers start switched on
+- `map.html?ask=5k%20from%20Prospect%20Park%20tonight&go`: plan from a plain-English request
+- `map.html?lat=40.718&lng=-74.012&z=15`: start zoomed in on BMCC
+- `map.html?show=lights` or `?show=crashes,lights`: which heat layers start switched on
   (overrides the planned hour)
 
 ## The /plan API

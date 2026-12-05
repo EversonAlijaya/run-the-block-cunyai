@@ -77,6 +77,19 @@ start. Try a shorter distance…" instead. The cause is in `rtb/`.
 `ui.js` tells `mobile.js` what the planner is doing with three events on `document`:
 `rtb:planning`, `rtb:route` (the plan is in `event.detail`) and `rtb:plan-failed`.
 
+**SOS** (`sos.js`). A small red button, always in view, also during Follow me: bottom right
+of the map on a wide screen, in the top bar on a phone (no sheet covers it there). It
+opens a sheet asking "Call 911?" with a big **Call 911** link (`tel:911`) and **Cancel**.
+
+- The page never dials by itself: the call starts only when the runner taps the link, and
+  the phone asks once more. Keyboard focus starts on Cancel.
+- Under the buttons it shows the runner's coordinates and nearest address (NYC GeoSearch), to
+  read to the dispatcher. That shows by itself only when location is already allowed (or
+  Follow me is running); otherwise there is a **Show my location** button, so opening the
+  sheet never makes the browser ask.
+- `sos.js` builds its own button and sheet; `index.html` only has the script tag.
+- When testing, check the link's `href`; never tap it.
+
 **Follow me** (`follow.js`). The button on the map shows the runner's live position as a blue
 dot and keeps the map centred on it, using `navigator.geolocation.watchPosition`.
 

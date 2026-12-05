@@ -53,7 +53,10 @@
   });
 
   // ---------- What the planner is doing ----------
-  document.addEventListener("rtb:planning", () => { summary.textContent = "Finding a route…"; });
+  document.addEventListener("rtb:planning", () => {
+    summary.textContent = "Finding a safer route…";
+    if (phone.matches) setSheet("closed"); // show the map, and the spinner on it, right away
+  });
 
   document.addEventListener("rtb:route", (event) => {
     const { route } = event.detail;

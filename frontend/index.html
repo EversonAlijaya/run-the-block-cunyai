@@ -9,12 +9,12 @@
     if (location.search) location.replace("map.html" + location.search + location.hash);
   </script>
   <title>Run the Block: NYC running routes with fewer reported crashes</title>
-  <meta name="description" content="Plan NYC running loops around the blocks with the most police-reported injury crashes, broken streetlights and violent-crime reports, for the hour you run. Free, no account.">
+  <meta name="description" content="Plan NYC running loops around the blocks with the most police-reported injury crashes, broken streetlights and violent-crime reports, for the hour you run. In your browser or your AI assistant.">
   <meta name="theme-color" content="#0B0F12">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 34 34%22%3E%3Ccircle cx=%2217%22 cy=%2217%22 r=%2213%22 fill=%22none%22 stroke=%22%2320C08A%22 stroke-width=%226%22/%3E%3Ccircle cx=%2217%22 cy=%2217%22 r=%225%22 fill=%22%230B0F12%22/%3E%3C/svg%3E">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Run the Block: run after dark on streets with fewer crashes">
-  <meta property="og:description" content="Plan NYC running loops around the blocks with the most police-reported injury crashes, broken streetlights and violent-crime reports, for the hour you run. Free, no account.">
+  <meta property="og:description" content="Plan NYC running loops around the blocks with the most police-reported injury crashes, broken streetlights and violent-crime reports, for the hour you run. In your browser or your AI assistant.">
   <meta property="og:image" content="https://map-production-fa049268.up.railway.app/img/landing-map-desktop.webp">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -45,7 +45,7 @@
 <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; font-size: 15px; font-weight: 500">
 <a href="#how" style="color: #C9D2D8; text-decoration: none">How it works</a>
 <a href="#data" style="color: #C9D2D8; text-decoration: none">The data</a>
-<a href="#anywhere" style="color: #C9D2D8; text-decoration: none">Run it anywhere</a>
+<a href="#assistants" style="color: #C9D2D8; text-decoration: none">AI assistants</a>
 <a href="map.html" style="background: #20C08A; color: #06120D; text-decoration: none; font-weight: 700; padding: 12px 20px; border-radius: 999px; min-height: 20px">Plan my run</a>
 </div>
 </nav>
@@ -141,6 +141,29 @@
 </div>
 </section>
 
+<!-- AI ASSISTANTS -->
+<section id="assistants" style="padding: 96px 24px; background: #0B0F12; color: #F2F5F4">
+<div style="max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 56px">
+<div style="flex: 1 1 420px; min-width: 0">
+<p style="margin: 0 0 14px; font-size: 14px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: #20C08A">Works inside your AI assistant</p>
+<h2 style="margin: 0; font-size: clamp(34px, 4vw, 52px); line-height: 1.05; letter-spacing: -0.03em">Or just ask for your run.</h2>
+<p style="margin: 20px 0 0; font-size: 18px; line-height: 1.55; color: #C9D2D8">Run the Block is an MCP connector, the open standard AI assistants use to call tools. Add it once, ask in your own words, and the same planner answers with the live map right in the chat.</p>
+<ol style="margin: 32px 0 0; padding: 0; list-style: none; display: grid; gap: 20px">
+<li style="display: flex; gap: 16px; align-items: flex-start"><span style="flex: 0 0 auto; display: inline-flex; width: 36px; height: 36px; border-radius: 50%; border: 2px solid #20C08A; color: #20C08A; align-items: center; justify-content: center; font-weight: 700">1</span><div style="min-width: 0"><p style="margin: 0; font-weight: 600; font-size: 17px">Add the connector</p><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #9AA5AF">In Claude: Customize, Connectors, Add custom connector, then paste</p><p style="margin: 8px 0 0; font-family: ui-monospace, Menlo, monospace; font-size: 13px; color: #F2F5F4; background: #161C21; border: 1px solid #26313A; border-radius: 8px; padding: 10px 12px; overflow-wrap: anywhere">https://route-api-production-7862de6f.up.railway.app/mcp</p></div></li>
+<li style="display: flex; gap: 16px; align-items: flex-start"><span style="flex: 0 0 auto; display: inline-flex; width: 36px; height: 36px; border-radius: 50%; border: 2px solid #20C08A; color: #20C08A; align-items: center; justify-content: center; font-weight: 700">2</span><div style="min-width: 0"><p style="margin: 0; font-weight: 600; font-size: 17px">Ask like you'd ask a friend</p><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #9AA5AF">"Plan a 5K from Washington Square Park at 9 PM."</p></div></li>
+<li style="display: flex; gap: 16px; align-items: flex-start"><span style="flex: 0 0 auto; display: inline-flex; width: 36px; height: 36px; border-radius: 50%; border: 2px solid #20C08A; color: #20C08A; align-items: center; justify-content: center; font-weight: 700">3</span><div style="min-width: 0"><p style="margin: 0; font-weight: 600; font-size: 17px">Tweak it without leaving the chat</p><p style="margin: 6px 0 0; font-size: 15px; line-height: 1.5; color: #9AA5AF">Drag the hour bar, switch to 3, 5, 8 or 10 km, or grab the GPX for your watch.</p></div></li>
+</ol>
+<p style="margin: 28px 0 0; font-size: 13px; color: #9AA5AF">Tested in Claude. Other assistants that support MCP connectors can add the same address.</p>
+</div>
+<div style="flex: 1 1 480px; min-width: 0; background: #161C21; border: 1px solid #26313A; border-radius: 20px; padding: 20px; display: flex; flex-direction: column; gap: 14px">
+<p style="margin: 0; align-self: flex-end; max-width: 85%; background: #20C08A; color: #06120D; font-size: 15px; font-weight: 500; line-height: 1.45; padding: 12px 16px; border-radius: 18px 18px 4px 18px">Plan a 5K from Washington Square Park at 9 PM</p>
+<p style="margin: 0; max-width: 92%; color: #E6EBEE; font-size: 15px; line-height: 1.5">Here's a 5 km loop that passes 9 police-reported injury crashes, against 54 on the most direct loop. It will be dark, so blocks with broken-streetlight complaints count extra.</p>
+<img src="img/landing-chat-map.webp" width="960" height="988" loading="lazy" alt="The Run the Block map inside an AI chat: 9 injury crashes on this loop vs 54 on the shortest, a green loop from Washington Square Park, distance buttons and an hour bar set to 9 PM" style="display: block; width: 100%; height: auto; border-radius: 12px">
+<p style="margin: 0; font-size: 12px; color: #9AA5AF">The map is the connector's real in-chat view, from the live server on Dec 5, 2026.</p>
+</div>
+</div>
+</section>
+
 <!-- THE DATA -->
 <section id="data" style="padding: 96px 24px; background: #F4F6F5">
 <div style="max-width: 1200px; margin: 0 auto; display: flex; flex-wrap: wrap; gap: 56px">
@@ -175,11 +198,6 @@
 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#0B7A55" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"></path><path d="m7 10 5 5 5-5"></path><path d="M5 21h14"></path></svg>
 <h3 style="margin: 18px 0 0; font-size: 22px">Strava, Runna, Garmin</h3>
 <p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #3D4850">Download the route as a GPX file and follow it from your watch or running app, without keeping this page open. Runna can use it once it's saved in Strava.</p>
-</div>
-<div style="border: 1px solid #E3E7EB; border-radius: 16px; padding: 32px">
-<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#0B7A55" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path></svg>
-<h3 style="margin: 18px 0 0; font-size: 22px">Ask your AI assistant</h3>
-<p style="margin: 10px 0 0; font-size: 16px; line-height: 1.55; color: #3D4850">Run the Block is also an MCP connector, so AI assistants can plan routes for you. Ask Claude to "plan a 5K from Washington Square Park at 9 PM" and the map opens right in the chat, hour slider included.</p>
 </div>
 <div style="border: 1px solid #E3E7EB; border-radius: 16px; padding: 32px">
 <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#C62828" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v6"></path><path d="M12 16.5v.5"></path></svg>

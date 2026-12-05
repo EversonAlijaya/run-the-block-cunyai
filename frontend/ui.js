@@ -315,7 +315,7 @@
       const elsewhere = new Set(options.filter((_, j) => j !== i).flatMap((o) => unique(o.main_streets)));
       const own = unique(option.main_streets).filter((s) => !elsewhere.has(s));
       const streets = (own.length ? own : unique(option.main_streets)).slice(0, 2).join(", ");
-      facts.textContent = `${km(option.length_m)} · ${option.minutes} min · risk ${option.risk.score}/100` +
+      facts.textContent = `${km(option.length_m)} · risk ${option.risk.score}/100` +
         (streets ? ` · via ${streets}` : "");
       button.append(title, facts);
       button.addEventListener("click", () => chooseRoute(i));
@@ -332,7 +332,7 @@
     $("#score").textContent = String(route.risk.score);
     const streets = unique(route.main_streets).slice(0, 3).join(", ");
     const when = runTime(request.time);
-    $("#route-facts").textContent = `${km(route.length_m)} · about ${route.minutes} min` +
+    $("#route-facts").textContent = `${km(route.length_m)}` +
       (streets ? ` · mostly ${streets}` : "") + (when ? `. Planned for ${when}.` : "");
 
     const details = {

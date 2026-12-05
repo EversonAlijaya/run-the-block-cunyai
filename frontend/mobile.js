@@ -60,7 +60,7 @@
 
   document.addEventListener("rtb:route", (event) => {
     const { route } = event.detail;
-    routeLine = `${(route.length_m / 1000).toFixed(1)} km · ${route.minutes} min · risk ${route.risk.score}/100`;
+    routeLine = `${(route.length_m / 1000).toFixed(1)} km · risk ${route.risk.score}/100`;
     showBar();
     if (phone.matches) setSheet("closed"); // show the route on the whole map
   });

@@ -49,8 +49,10 @@ async def lifespan(_app: FastAPI):
         prepare(synthetic_city())
     else:
         prepare()  # preloads only if RTB_BOROUGHS is set; otherwise each area loads on first use
-        if os.getenv("RTB_WARM_UP", "1") != "0":  # load common starts in the background
-            from rtb.planner import warm_up
+        from rtb.planner import preload_boroughs, preload_setting, warm_up
+        if preload_setting():  # whole boroughs (RTB_PRELOAD_BOROUGHS), in the background
+            threading.Thread(target=preload_boroughs, daemon=True, name="preload").start()
+        elif os.getenv("RTB_WARM_UP", "1") != "0":  # load common starts in the background
             threading.Thread(target=warm_up, daemon=True, name="warm-up").start()
     async with mcp_app.running():  # the /mcp connector's sessions live as long as the API
         yield
@@ -81,7 +83,7 @@ async def friendly_validation_error(_request: Request, exc: RequestValidationErr
 @app.get("/health")
 def health() -> dict:
     from rtb import ai
-    from rtb.planner import _areas, _state
+    from rtb.planner import _areas, _boroughs, _state, preload_setting
     city = _state.get("city")
     return {"ok": True, "data": city.source if city else "loads the area around each start",
             "segments_preloaded": len(city.segments) if city else 0, "ai_providers": ai.providers(),
@@ -89,7 +91,8 @@ def health() -> dict:
             "openai_model": (os.getenv("OPENAI_MODEL", ai.OPENAI_DEFAULT_MODEL)
                              if os.getenv("OPENAI_API_KEY") else None),
             "ai_resting": sorted(p for p, t in ai._down_until.items() if t > time.monotonic()),
-            "areas_loaded": len(_areas), "mcp": "/mcp"}
+            "areas_loaded": len(_areas), "mcp": "/mcp",
+            "boroughs_preloaded": sorted(_boroughs), "boroughs_to_preload": preload_setting()}
 
 
 @app.get("/plan")

@@ -14,6 +14,7 @@ import os
 import pickle
 import re
 import threading
+import time
 from collections import OrderedDict
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -22,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from rtb import ai
-from rtb.data import CityData, load, load_area
+from rtb.data import CACHE_DIR, CityData, load, load_area, load_from_db
 from rtb.risk import CRIME_SEVERITY, MODES, RiskModel, crime_weight
 from rtb.router import Route, StreetGraph, distinct_alternatives, plan_loop
 from rtb.sun import NYC_TZ, is_dark
@@ -33,6 +34,13 @@ RUN_MIN_PER_KM = 6           # build guide Step 19
 TRACK_NEAR_M = 150           # a running track this close to the route counts as "passed"
 MODEL_SCORES = Path(".cache/rtb_model_scores.pkl")  # written by scripts/train_risk_model.py
 AREA_CACHE_SIZE = 6
+# RTB_PRELOAD_BOROUGHS="Manhattan,Brooklyn" loads whole boroughs when the API starts, so every
+# start in them plans in about a second instead of waiting 10 to 30 s for its area to load.
+# Memory: Manhattan about 0.6 GB, Manhattan + Brooklyn about 1.4 GB (measured Dec 4), so only
+# turn it on where the host allows that much RAM per service. Off by default.
+PRELOAD_ENV = "RTB_PRELOAD_BOROUGHS"
+PRELOAD_AREA_CACHE_SIZE = 2  # with boroughs in memory, keep fewer extra areas
+BOROUGH_CACHE_MAX_AGE_S = 6 * 3600  # a borough's pickled data is reused for this long
 # Loaded in the background when the API starts, so the first route from these common starts
 # (the app's default, the example in its text box, a likely demo) doesn't wait for the database.
 WARM_STARTS = ("BMCC", "Washington Square Park", "Times Square")
@@ -41,6 +49,7 @@ WARM_KM = 5.0                # the app's default distance (each distance band is
 _state: dict = {}            # preloaded data (tests, offline, RTB_BOROUGHS)
 _areas: "OrderedDict[tuple, dict]" = OrderedDict()
 _areas_lock = threading.Lock()  # requests and the warm-up share the cache
+_boroughs: dict[str, dict] = {}  # borough name -> its own preloaded context (preload_boroughs)
 
 
 def _model_scores():
@@ -73,9 +82,69 @@ def area_radius_m(target_m: float) -> float:
     return max(2500.0, 0.5 * target_m + 1000.0)
 
 
+def preload_setting() -> list[str]:
+    return [b.strip() for b in os.getenv(PRELOAD_ENV, "").split(",") if b.strip()]
+
+
+def _load_borough(name: str) -> CityData:
+    """One borough from the database, or from a pickle written in the last few hours (so a
+    restart of the same deploy doesn't reload it)."""
+    cache = CACHE_DIR / f"rtb_borough_{name.lower().replace(' ', '_')}.pkl"
+    if cache.exists() and time.time() - cache.stat().st_mtime < BOROUGH_CACHE_MAX_AGE_S:
+        with cache.open("rb") as f:
+            return pickle.load(f)
+    city = load_from_db(boroughs=[name])
+    try:
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        with cache.open("wb") as f:
+            pickle.dump(city, f)
+    except OSError as error:  # a read-only or full disk only costs the next restart its speed
+        print(f"[rtb.planner] couldn't cache {name}: {error}")
+    return city
+
+
+def preload_boroughs(names: list[str] | None = None) -> None:
+    """Load whole boroughs, one at a time (run in a background thread when the API starts).
+    Each borough gets its own street graph: the loaded streets don't join across the rivers,
+    and a graph routes only on its biggest connected piece, so one graph for Manhattan and
+    Brooklyn together would drop Manhattan. Until a borough is ready, its starts load their
+    area as before."""
+    for name in names if names is not None else preload_setting():
+        try:
+            started = time.monotonic()
+            city = _load_borough(name)
+            if city.segments.empty:
+                print(f"[rtb.planner] preload: no streets loaded for {name}, skipping it")
+                continue
+            built = _build(city)
+            with _areas_lock:
+                _boroughs[name] = built
+                while len(_areas) > PRELOAD_AREA_CACHE_SIZE:  # boroughs now cover most starts
+                    _areas.popitem(last=False)
+            print(f"[rtb.planner] preloaded {name}: {len(city.segments):,} street segments "
+                  f"in {time.monotonic() - started:.0f} s")
+        except Exception as error:  # that borough just keeps loading area by area
+            print(f"[rtb.planner] preload skipped {name}: {type(error).__name__}: {error}")
+
+
+def _borough_for(lat: float, lon: float) -> dict | None:
+    """The preloaded borough whose streets are nearest the start, if any is within reach."""
+    with _areas_lock:
+        boroughs = list(_boroughs.values())
+    best, best_m = None, MAX_START_DISTANCE_M
+    for ctx in boroughs:
+        meters = ctx["graph"].distance_to_network_m(lat, lon)
+        if meters <= best_m:
+            best, best_m = ctx, meters
+    return best
+
+
 def _context(lat: float, lon: float, target_m: float) -> dict:
     if "graph" in _state:
         return _state
+    borough = _borough_for(lat, lon)
+    if borough is not None:
+        return borough
     radius = area_radius_m(target_m)
     key = (round(lat / 0.005), round(lon / 0.005), round(radius / 500))
     with _areas_lock:
@@ -93,7 +162,7 @@ def _context(lat: float, lon: float, target_m: float) -> dict:
     with _areas_lock:
         _areas[key] = built
         _areas.move_to_end(key)
-        while len(_areas) > AREA_CACHE_SIZE:
+        while len(_areas) > (PRELOAD_AREA_CACHE_SIZE if _boroughs else AREA_CACHE_SIZE):
             _areas.popitem(last=False)
     return built
 

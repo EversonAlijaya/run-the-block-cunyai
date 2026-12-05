@@ -660,3 +660,31 @@ def test_geocode_uses_the_fixed_spelling_unless_the_typed_answer_is_complete(mon
 def test_rules_stop_the_start_place_at_a_time():
     out = ai._rules_parse("5k from washinton square park from 5pm")
     assert out["start_place"] == "washinton square park" and out["time_24h"] == "17:00"
+
+
+def test_preloaded_borough_serves_its_starts_and_others_load_their_area(city, monkeypatch):
+    from rtb import planner
+    monkeypatch.setattr(planner, "_state", {})
+    monkeypatch.setattr(planner, "_boroughs", {})
+    monkeypatch.setattr(planner, "_areas", planner.OrderedDict())
+    monkeypatch.setattr(planner, "_load_borough", lambda name: city if name == "Fake" else
+                        planner.CityData(segments=city.segments.iloc[0:0], crashes=city.crashes,
+                                         lights=city.lights))
+    planner.preload_boroughs(["Fake", "Empty"])  # an empty borough is skipped, not fatal
+    assert list(planner._boroughs) == ["Fake"]
+    ctx = planner._context(40.7180, -74.0119, 5000)  # BMCC, inside the fake grid
+    assert ctx is planner._boroughs["Fake"]
+    loaded = []
+    monkeypatch.setattr(planner, "load_area", lambda lat, lon, r: loaded.append((lat, lon)) or city)
+    planner._context(40.6602, -73.9690, 5000)  # Prospect Park: no preloaded streets there
+    assert loaded == [(40.6602, -73.9690)]
+
+
+def test_preload_failure_keeps_area_mode(monkeypatch):
+    from rtb import planner
+    monkeypatch.setattr(planner, "_boroughs", {})
+    def broken(name):
+        raise RuntimeError("database busy")
+    monkeypatch.setattr(planner, "_load_borough", broken)
+    planner.preload_boroughs(["Manhattan"])  # logs and carries on
+    assert planner._boroughs == {}

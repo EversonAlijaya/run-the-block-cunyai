@@ -4,9 +4,9 @@ The app page from Part 6 of the build guide (Steps 24 to 27), as plain HTML, CSS
 JavaScript around a Leaflet map. No build step and no npm: Leaflet and the `leaflet.heat`
 plugin load from unpkg.
 
-- **Top:** Daytime / After dark buttons.
+- **Top:** the name. There are no day / after-dark buttons: the time slider's hour decides.
 - **Time slider** (top left of the map): plan the same loop for any hour of the day, one hour
-  at a time. Letting go re-plans; Daytime / After dark switch by the real sunset. The line under
+  at a time. Letting go re-plans; day or dark follows the real sunset for that hour. The line under
   it says how many percent fewer injury crashes and violent-crime reports the route passes than
   the shortest loop at that hour.
 - **Left:** "Ask in plain English", start address, distance (3K / 5K / 10K / other),
@@ -17,7 +17,7 @@ plugin load from unpkg.
   - crash hotspots (orange): crashes where a pedestrian or cyclist was injured or killed,
     from `crashes` (~26,300 of ~164,600 rows, last 2 years);
   - dark streets (blue): 311 streetlight complaints, from `streetlight_complaints`
-    (~70,500 rows), shown in After dark mode;
+    (~70,500 rows), shown when the planned hour is after sunset;
   - violent-crime reports (plum): NYPD complaints from `crime_complaints`, off unless turned
     on in the layers menu (they partly measure policing; see the Data limits box).
 - **Right:** the route risk score (0–100), a bar per layer (crashes, dark streets, reported crime),
@@ -124,11 +124,12 @@ layers fail on their own without stopping the routes, for example with "permissi
 
 Optional URL settings, for example:
 
-- `index.html?mode=night&km=10&go`: pick After dark and 10 km, and plan a route right away
+- `index.html?km=10&go`: pick 10 km and plan a route right away (an old `?mode=night` link
+  still plans for a dark hour, 9 PM, and the slider follows)
 - `index.html?ask=5k%20from%20Prospect%20Park%20tonight&go`: plan from a plain-English request
 - `index.html?lat=40.718&lng=-74.012&z=15`: start zoomed in on BMCC
 - `index.html?show=lights` or `?show=crashes,lights`: which heat layers start switched on
-  (overrides the mode buttons)
+  (overrides the planned hour)
 
 ## The /plan API
 
@@ -150,11 +151,11 @@ shape; the page doesn't use it.
 
 - `text` is the "Ask in plain English" box, or `null`. What it says (start, distance, time,
   preferences) wins; the form fills in the rest.
-- `mode` is `"day"` or `"night"`. After dark pressed in daytime plans for 9 PM, and
-  Daytime pressed at night plans for noon; the time used comes back in `request.time`.
+- `mode` is `"day"` or `"night"`. It only matters without an `hour` (an old `?mode=night`
+  link): night in daytime plans for 9 PM; the time used comes back in `request.time`.
 - `hour` (0–23, optional) is the time slider: plan for that hour today, with day or after dark
-  set by the real sunset instead of `mode`. A mode button sends `hour: null`, and the slider
-  follows `request.time`. Without an hour the planner rounds now to the nearest hour
+  set by the real sunset instead of `mode`. The page always sends it, and the slider follows
+  `request.time`. Without an hour the planner rounds now to the nearest hour
   (9:57 PM plans for 10 PM). A time typed in the text box wins over both.
 - Changing the mode or distance on a route already shown sends the form again with `text: null`.
 
@@ -234,7 +235,7 @@ outside the streets the database has loaded so far).
   Supabase's built-in web API (PostgREST) for only `latitude` and `longitude`
   of each row, 1,000 rows per request, six requests at a time. Only the layers on screen
   load: the crash layer (~27 requests) at start, the streetlight layer (~71 requests) the
-  first time After dark (or its layers-button entry) turns it on. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),
+  first time a plan after sunset (or its layers-button entry) turns it on. The crash filter runs in Supabase (`or=(number_of_pedestrians_injured.gt.0,...)`),
   so only those ~26k rows are sent.
 - The legend on the map shows loading progress and any error from Supabase. A page that
   times out or gets a server error is tried twice more before the layer gives up. If one

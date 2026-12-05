@@ -81,12 +81,12 @@ analytics, and we don't sell or share data for advertising.</p>
 <h2>What we receive</h2>
 <ul>
 <li><b>When you plan a route on the website:</b> the start place you choose (typed, or found
-from your location if you ask), the distance, the time and mode, your preferences, and anything
+from your location if you ask), the distance, the time, your preferences, and anything
 you type in the request box.</li>
 <li><b>Through the chatbot connector:</b> only what your chatbot sends to our tools: a place, a
 distance, a time and preferences. Your chatbot decides what to send. We don't receive your
 conversation. The connector's map inside the chat asks our tool for a new route the same way
-when you press its distance or day / after-dark buttons.</li>
+when you press its distance buttons or move its hour bar.</li>
 <li><b>Like any website:</b> our hosting provider sees your IP address and the time and address
 of each request.</li>
 </ul>

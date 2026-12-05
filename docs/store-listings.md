@@ -38,7 +38,8 @@ from 1 to 13 km, now, tonight or at a set time. Every route comes with the plain
 of the same length, so you can see the trade-off: injury crashes passed, crime reports,
 streetlight complaints, distance, minutes and main streets, plus the loop's path and map links.
 In Claude and ChatGPT the answer comes with an interactive map: both loops side by side, with
-buttons to change the distance or switch to after dark without typing again.
+buttons to change the distance and a slider to plan the same loop for another hour, without
+typing again.
 You can also ask which streets near a place have the most crashes that hurt people on foot or
 on a bike. Run the Block never calls a route "safe": it reports fewer reported crashes and is
 clear about what the data can't see. Built by team The winners at BMCC for the 2nd CUNY AI

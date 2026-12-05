@@ -6,8 +6,9 @@
 
   It talks to the host with JSON-RPC over postMessage (the MCP Apps bridge, protocol
   2026-01-26): ui/initialize, then the host sends ui/notifications/tool-input and
-  ui/notifications/tool-result. Where the host allows it, the distance and day / after-dark
-  buttons re-plan the loop through tools/call, without a new chat message.
+  ui/notifications/tool-result. Where the host allows it, the distance buttons and the hour bar
+  (the map site's "Run at 11 AM" slider) re-plan the loop through tools/call, without a new chat
+  message. There is no day / after-dark switch: the hour decides, by the real sunset.
 
   Leaflet is pasted in by rtb/mcp_server.py from rtb/static/vendor/ (the two markers below), so
   the only outside requests are OpenStreetMap's map tiles, the one domain the server declares.
@@ -123,6 +124,11 @@ button { font: inherit; color: inherit; }
 .group button[aria-pressed="true"] { background: var(--ink); color: var(--bg); }
 .group button:disabled { cursor: progress; }
 .label { font-size: 12px; color: var(--muted); }
+.hourbar { flex: 1 1 240px; min-width: 200px; }
+.hourbar label { display: block; font-size: 13px; font-weight: 600; }
+.hourbar label strong { color: var(--route); }
+.hourbar input { display: block; width: 100%; margin: 4px 0 2px; accent-color: var(--route); cursor: pointer; }
+.hourbar .hint { font-size: 12px; color: var(--muted); }
 
 .streets { list-style: none; margin: 0; padding: 8px 14px 0; display: grid; gap: 2px; }
 .streets li { display: grid; grid-template-columns: 18px minmax(0, 1fr) 90px 34px; align-items: center; gap: 8px;
@@ -179,7 +185,11 @@ button { font: inherit; color: inherit; }
   </div>
   <div class="controls" id="controls" hidden>
     <span class="group" id="km-group"></span>
-    <span class="group" id="mode-group"></span>
+    <div class="hourbar">
+      <label for="hour" id="hour-label"></label>
+      <input type="range" id="hour" min="0" max="23" step="1" value="12" aria-describedby="hour-hint">
+      <div class="hint" id="hour-hint"></div>
+    </div>
   </div>
   <ul class="streets" id="streets" hidden></ul>
   <p class="note" id="note" hidden></p>
@@ -203,11 +213,12 @@ button { font: inherit; color: inherit; }
       same: "Same as shortest",
       noCrashes: "No reported injury crashes on either loop",
       kmMin: (km, min) => `${km} km · about ${min} min`,
-      dark: "after dark", day: "daylight",
+      runAt: () => "Run at",
+      hourName: (h) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`,
+      dragHint: "Drag to plan the same loop for another hour.",
       via: "Via",
       ourLoop: "Our loop", shortestLoop: "Shortest loop", hotspots: "Crash hotspots",
       openMap: "Open full map", directions: "Google Maps (approx.)",
-      dayBtn: "Day", darkBtn: "After dark",
       withinRadius: (m) => `injury crashes within ${m} m`,
       streetsListed: "streets listed", worst: "most on one street",
       crashes: "injury crashes", hurt: "people hurt", crime: "violent-crime reports",
@@ -231,11 +242,12 @@ button { font: inherit; color: inherit; }
       same: "Igual que el más corto",
       noCrashes: "Ningún choque con heridos reportado en ninguno",
       kmMin: (km, min) => `${km} km · unos ${min} min`,
-      dark: "de noche", day: "de día",
+      runAt: (h) => (h % 12 === 1 ? "Salida a la" : "Salida a las"),
+      hourName: (h) => `${h % 12 || 12} ${h < 12 ? "a. m." : "p. m."}`,
+      dragHint: "Arrastra para planear el mismo circuito a otra hora.",
       via: "Por",
       ourLoop: "Nuestro circuito", shortestLoop: "El más corto", hotspots: "Puntos con más choques",
       openMap: "Abrir el mapa", directions: "Google Maps (aprox.)",
-      dayBtn: "Día", darkBtn: "Noche",
       withinRadius: (m) => `choques con heridos a menos de ${m} m`,
       streetsListed: "calles en la lista", worst: "en una sola calle",
       crashes: "choques con heridos", hurt: "personas heridas", crime: "denuncias de delitos violentos",
@@ -261,6 +273,7 @@ button { font: inherit; color: inherit; }
     $("limits").textContent = T.limits;
     $("open-txt").textContent = T.openMap;
     $("gmaps").textContent = T.directions;
+    $("hour-hint").textContent = T.dragHint;
   }
 
   // ---------- The MCP Apps bridge: JSON-RPC 2.0 over postMessage ----------
@@ -488,7 +501,7 @@ button { font: inherit; color: inherit; }
       `<div class="stat good"><div class="n">${fmt(ours.injury_crashes_passed)}</div><div class="l">${esc(T.ours)}</div></div>` +
       `<div class="stat"><div class="n">${fmt(short.injury_crashes_passed)}</div><div class="l">${esc(T.shortest)}</div></div>` +
       `<div class="stat wide"><div class="n" style="font-size:20px">${esc(third)}</div>` +
-      `<div class="l">${esc(T.kmMin(fmt(ours.km, 1), fmt(ours.minutes_at_6_min_per_km)))} · ${esc(d.after_dark ? T.dark : T.day)}</div></div>`;
+      `<div class="l">${esc(T.kmMin(fmt(ours.km, 1), fmt(ours.minutes_at_6_min_per_km)))} · ${esc(T.hourName(planHour(d)))}</div></div>`;
     const streets = (ours.main_streets || []).slice(0, 3);
     $("via").hidden = !streets.length;
     $("via").innerHTML = streets.length ? `${esc(T.via)} <b>${streets.map(esc).join("</b>, <b>")}</b>` : "";
@@ -571,8 +584,27 @@ button { font: inherit; color: inherit; }
   }
 
   // ---------- Re-plan from the map (only where the host lets the frame call the server's tools) ----------
+  // The distance buttons and the hour bar, like the map site's: dragging shows the hour, letting
+  // go plans the same loop for that hour. Day or dark follows the hour and the real sunset.
   const KMS = [3, 5, 8, 10];
   let busy = false;
+  let pendingHour = null;  // the bar moved while a plan was on its way: plan this hour next
+  const two = (n) => String(n).padStart(2, "0");
+
+  // The hour a plan is for (0-23): the tool's `hour`, else read from its "9:57 PM, ..." time.
+  function planHour(d) {
+    if (Number.isInteger(d.hour)) return d.hour;
+    const m = /^(\d{1,2}):(\d{2})\s*([AP])M/i.exec(d.time || "");
+    if (!m) return new Date().getHours();
+    const h = (Number(m[1]) % 12) + (m[3].toUpperCase() === "P" ? 12 : 0);
+    return Number(m[2]) >= 30 ? (h + 1) % 24 : h;
+  }
+
+  function showHour(h) {
+    $("hour-label").innerHTML = `${esc(T.runAt(h))} <strong>${esc(T.hourName(h))}</strong>`;
+    $("hour").setAttribute("aria-valuetext", T.hourName(h));
+  }
+
   function setControls(d) {
     const canCall = !!host.caps.serverTools && !!(args.start || (d.start && d.start.name));
     $("controls").hidden = !canCall;
@@ -581,20 +613,31 @@ button { font: inherit; color: inherit; }
     const nearest = KMS.reduce((a, b) => (Math.abs(b - km) < Math.abs(a - km) ? b : a));
     $("km-group").innerHTML = KMS.map((k) =>
       `<button type="button" data-km="${k}" aria-pressed="${k === nearest}"${busy ? " disabled" : ""}>${fmt(k)} km</button>`).join("");
-    $("mode-group").innerHTML =
-      `<button type="button" data-dark="0" aria-pressed="${!d.after_dark}"${busy ? " disabled" : ""}>☀ ${esc(T.dayBtn)}</button>` +
-      `<button type="button" data-dark="1" aria-pressed="${!!d.after_dark}"${busy ? " disabled" : ""}>☾ ${esc(T.darkBtn)}</button>`;
+    if (!busy && pendingHour === null) {  // never move the bar under the person's finger
+      $("hour").value = String(planHour(d));
+      showHour(planHour(d));
+    }
   }
-  $("controls").addEventListener("click", (event) => {
-    const button = event.target.closest("button");
+
+  // The same loop again: same start, distance, preferences and hour, unless a control changes one.
+  function sameLoop(d) {
+    return { start: args.start || d.start.name, distance_km: Number(args.distance_km) || 5,
+             prefer_parks: !!args.prefer_parks, avoid_busy_roads: !!args.avoid_busy_roads,
+             time: args.time || `${two(planHour(d))}:00` };
+  }
+
+  $("km-group").addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-km]");
     if (!button || busy || !current || current.kind !== "loop") return;
-    const d = current.data;
-    const next = { start: args.start || d.start.name, distance_km: Number(args.distance_km) || 5, prefer_parks: !!args.prefer_parks, avoid_busy_roads: !!args.avoid_busy_roads };
-    if (args.time) next.time = args.time;
-    if (button.dataset.km) next.distance_km = Number(button.dataset.km);
-    if (button.dataset.dark) { delete next.time; next.after_dark = button.dataset.dark === "1"; }
-    else if (!next.time) next.after_dark = !!d.after_dark;
-    replan(next);
+    replan({ ...sameLoop(current.data), distance_km: Number(button.dataset.km) });
+  });
+  $("hour").addEventListener("input", () => showHour(Number($("hour").value)));
+  $("hour").addEventListener("change", () => {
+    if (!current || current.kind !== "loop") return;
+    const h = Number($("hour").value);
+    if (busy) { pendingHour = h; return; }
+    if (h === planHour(current.data)) return;
+    replan({ ...sameLoop(current.data), time: `${two(h)}:00` });
   });
 
   function replan(next) {
@@ -608,22 +651,34 @@ button { font: inherit; color: inherit; }
         if (result.isError || !data || !data.our_loop) {
           const text = (result.content || []).find((c) => c.type === "text");
           showOverlay(text ? text.text : T.failed, true);
-          setControls(current.data);
           setTimeout(hideOverlay, 4000);
+          afterPlan();
           return;
         }
         args = next;
         render(data);
         tellModel(data);
+        afterPlan();
       })
-      .catch((error) => { busy = false; showOverlay(error.message || T.failed, true); setControls(current.data); setTimeout(hideOverlay, 4000); });
+      .catch((error) => { busy = false; showOverlay(error.message || T.failed, true); setTimeout(hideOverlay, 4000); afterPlan(); });
+  }
+
+  // Once a plan is back: plan the hour the bar was moved to meanwhile, or show the plan's own.
+  function afterPlan() {
+    const h = pendingHour;
+    pendingHour = null;
+    if (h !== null && current && current.kind === "loop" && h !== planHour(current.data)) {
+      replan({ ...sameLoop(current.data), time: `${two(h)}:00` });
+    } else if (current && current.kind === "loop") {
+      setControls(current.data);
+    }
   }
 
   // So the chatbot knows what the person now sees, if they ask about it next.
   function tellModel(d) {
     const o = d.our_loop, s = d.shortest_loop;
     const text = `The person re-planned the loop in the Run the Block map: ${o.km} km from ${d.start.name}, ` +
-      `${d.after_dark ? "after dark" : "in daylight"} (${d.time}). Our loop passes ${o.injury_crashes_passed} ` +
+      `for ${d.time}${d.after_dark ? " (after sunset)" : ""}. Our loop passes ${o.injury_crashes_passed} ` +
       `police-reported injury crashes; the plain shortest loop passes ${s.injury_crashes_passed}. ` +
       `Main streets: ${(o.main_streets || []).slice(0, 4).join(", ")}. ${d.data_limits}`;
     request("ui/update-model-context", { content: [{ type: "text", text }] }).catch(() => {});

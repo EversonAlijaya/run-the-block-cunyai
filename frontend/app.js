@@ -34,7 +34,7 @@ const LAYERS = [
     heatMaxAtCityZoom: 8, // ~2.7x as many points as the crash layer, so a higher scale
     // Pale to night blue (#364FC7, the guide's colour).
     gradient: { 0.2: "#edf2ff", 0.4: "#bac8ff", 0.6: "#748ffc", 0.8: "#4c6ef5", 1.0: "#364FC7" },
-    hiddenStatus: "loads with After dark",
+    hiddenStatus: "shows for hours after sunset",
   },
   {
     key: "crime",
@@ -91,7 +91,7 @@ const urlParams = new URLSearchParams(window.location.search);
 const startLat = Number(urlParams.get("lat")), startLng = Number(urlParams.get("lng"));
 const startZoom = Number(urlParams.get("z"));
 // Optional layers to show at start, e.g. ?show=lights or ?show=crashes,lights. Without it,
-// the mode buttons decide (ui.js): after dark also shows the streetlight layer.
+// the planned hour decides (ui.js): after sunset also shows the streetlight layer.
 const showFromUrl = urlParams.has("show") ? urlParams.get("show").split(",") : null;
 if (showFromUrl) LAYERS.forEach((layer) => { layer.visible = showFromUrl.includes(layer.key); });
 
@@ -249,7 +249,7 @@ map.on("zoomend", () => {
 });
 
 // One heat layer per entry in LAYERS, made now and filled with points when first shown, so
-// the page loads only what it shows (the streetlight layer waits for "After dark").
+// the page loads only what it shows (the streetlight layer waits for an hour after sunset).
 const heatLayers = {};
 for (const layer of LAYERS) {
   const heat = L.heatLayer([], {
@@ -282,10 +282,10 @@ function setPoints(heat, points) {
   else heat._latlngs = points; // drawn when the layer is added
 }
 
-// ui.js switches layers per mode through setHeatVisible.
+// ui.js switches layers per mode (day or dark, from the planned hour) through setHeatVisible.
 function setHeatVisible(key, visible) {
   const layer = LAYERS.find((l) => l.key === key);
-  if (!layer || showFromUrl) return; // a ?show= link wins over the mode buttons
+  if (!layer || showFromUrl) return; // a ?show= link wins over the planned hour
   layer.visible = visible;
   const heat = heatLayers[key];
   if (visible && !map.hasLayer(heat)) {

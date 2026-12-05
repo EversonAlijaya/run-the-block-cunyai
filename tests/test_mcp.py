@@ -61,6 +61,26 @@ def test_plan_loop_after_dark_from_bmcc():
 def test_daytime_plan_skips_streetlights():
     out = call("plan_running_loop", {"start": "BMCC", "distance_km": 3, "time": "12:00"}).structured_content
     assert out["after_dark"] is False and "lighting" not in out["counted"]
+    assert out["hour"] == 12
+
+
+def test_the_hour_decides_day_or_dark_there_is_no_switch():
+    """The hour bar replaced the Day / After dark buttons: the tool takes a time, not a switch,
+    and says which hour it planned for so the in-chat map's bar can show it."""
+    tools = {t.name: t for t in run(lambda client: client.list_tools()).tools}
+    assert "after_dark" not in tools["plan_running_loop"].input_schema["properties"]
+    late = call("plan_running_loop", {"start": "BMCC", "distance_km": 3, "time": "21:40"}).structured_content
+    assert late["hour"] == 22 and late["after_dark"] is True  # rounded like the map site's bar
+    # A chatbot still holding the old tool list may send after_dark: it is ignored, the hour wins.
+    old = call("plan_running_loop", {"start": "BMCC", "distance_km": 3, "time": "12:00", "after_dark": True})
+    assert not old.is_error and old.structured_content["after_dark"] is False
+
+
+def test_round_hour_matches_the_map_site():
+    from datetime import datetime
+    assert mcp_server._round_hour(datetime(2026, 12, 5, 9, 29)) == 9
+    assert mcp_server._round_hour(datetime(2026, 12, 5, 9, 30)) == 10
+    assert mcp_server._round_hour(datetime(2026, 12, 5, 23, 45)) == 0
 
 
 def test_unknown_place_is_an_error_not_a_route_from_bmcc(monkeypatch):
@@ -113,6 +133,10 @@ def test_map_page_is_one_self_contained_mcp_app():
     assert html.startswith("<!doctype html>") and "Leaflet 1.9.4" in html
     assert "__LEAFLET" not in html  # both markers filled in
     assert "ui/initialize" in html and "ui/notifications/tool-result" in html
+    # The hour bar re-plans; the old Day / After dark (Día / Noche) buttons are gone.
+    assert 'type="range" id="hour"' in html and "Drag to plan the same loop for another hour." in html
+    for gone in ("dayBtn", "darkBtn", "data-dark", "mode-group", "after_dark ="):
+        assert gone not in html
     # Nothing loaded from elsewhere: no outside scripts, styles or fetches.
     assert "<script src" not in html and "<link" not in html and "fetch(" not in html
 

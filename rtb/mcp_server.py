@@ -12,8 +12,9 @@ Two read-only tools, on the same planner and data as the app:
 
 Both come with an in-chat map (an MCP App, the open standard Claude and ChatGPT render): the
 chat shows rtb/static/chat_map.html next to the answer and hands it the tool's result, so the
-person sees the two loops or the hotspots on a map, and can re-plan the distance or switch to
-after dark from the map itself. Chatbots without MCP Apps still get the same numbers as text.
+person sees the two loops or the hotspots on a map, and can re-plan the distance, or drag the
+hour bar to plan the same loop for another hour, from the map itself. Day or dark always follows
+the hour and the real sunset. Chatbots without MCP Apps still get the same numbers as text.
 
 No AI calls happen here: the person's own chatbot reads their request and writes the answer,
 so using the connector costs the team nothing in AI credits (rules-only explanation). The
@@ -115,7 +116,8 @@ class Loop(TypedDict):
 class LoopPlan(TypedDict):
     start: Place
     time: str
-    after_dark: bool
+    hour: int                           # the hour planned for, 0-23 in New York, rounded
+    after_dark: bool                    # that hour is after the real sunset
     our_loop: Loop
     shortest_loop: Loop
     fewer_injury_crashes_than_shortest: int
@@ -178,19 +180,20 @@ def _find_start(place: str) -> tuple[str, float, float]:
     return found
 
 
-def _when(time: str | None, after_dark: bool | None) -> tuple[datetime, str]:
-    """The time to plan for, and the mode: "dark" after real sunset, else "day"."""
-    now = datetime.now(NYC_TZ).replace(second=0, microsecond=0)
+def _when(time: str | None) -> tuple[datetime, str]:
+    """The time to plan for (today in New York, now if no time), and the mode that follows
+    from it: "dark" after the real sunset, else "day". There is no day / after-dark switch:
+    the hour decides, like the hour bar on the map site and in the in-chat map."""
+    when = datetime.now(NYC_TZ).replace(second=0, microsecond=0)
     if time:
         hour, minute = (int(x) for x in time.split(":"))
-        when = now.replace(hour=hour, minute=minute)
-        return when, "dark" if is_dark(when) else "day"
-    if after_dark is None:
-        return now, "dark" if is_dark(now) else "day"
-    mode = "dark" if after_dark else "day"
-    if (mode == "dark") != is_dark(now):  # e.g. "tonight" asked at noon: plan for 9 PM
-        now = now.replace(hour=planner.MODE_HOURS[mode], minute=0)
-    return now, mode
+        when = when.replace(hour=hour, minute=minute)
+    return when, "dark" if is_dark(when) else "day"
+
+
+def _round_hour(when: datetime) -> int:
+    """The hour the map's hour bar shows for a plan: 9:57 PM -> 22, like the map site."""
+    return (when.hour + (1 if when.minute >= 30 else 0)) % 24
 
 
 def _google_maps(points: list) -> str:
@@ -246,10 +249,10 @@ def plan_running_loop(
     distance_km: Annotated[float, Field(ge=1, le=13, description=(
         "Loop length in km, 1 to 13. 5 km is about 3.1 miles; 1 mile is 1.609 km."))] = 5.0,
     time: Annotated[str | None, Field(pattern=r"^([01]?\d|2[0-3]):[0-5]\d$", description=(
-        "Start time today in New York, 24-hour HH:MM, e.g. '18:30'. Leave out for now."))] = None,
-    after_dark: Annotated[bool | None, Field(description=(
-        "Only when no time is given: true plans for running after sunset (blocks with broken-"
-        "streetlight complaints count extra), false for daylight. Leave out to follow the clock."))] = None,
+        "Start time today in New York, 24-hour HH:MM, e.g. '18:30'. Leave out for now. For "
+        "'tonight' or 'after dark' with no hour, pass an hour after sunset, e.g. '21:00'. "
+        "Whether it's dark follows the hour and the real sunset (after dark, blocks with "
+        "broken-streetlight complaints count extra)."))] = None,
     prefer_parks: Annotated[bool, Field(description="Prefer park paths and greenways.")] = False,
     avoid_busy_roads: Annotated[bool, Field(description="Stay off wide, busy roads.")] = False,
 ) -> LoopPlan:
@@ -259,7 +262,7 @@ def plan_running_loop(
     the loop's points and map links. Usually a few seconds; a start in a part of the city
     nobody asked about recently can take up to about 30 seconds."""
     name, lat, lon = _find_start(start)
-    when, mode = _when(time, after_dark)
+    when, mode = _when(time)
     with _slot():
         try:
             result = planner.plan(None, start=(lat, lon), start_name=name, km=distance_km,
@@ -272,6 +275,7 @@ def plan_running_loop(
     return {
         "start": {"name": name, "lat": round(lat, 6), "lon": round(lon, 6)},
         "time": str(facts["time"]),
+        "hour": _round_hour(when),
         "after_dark": bool(facts["dark"]),
         "our_loop": _loop(ours),
         "shortest_loop": _loop(short),

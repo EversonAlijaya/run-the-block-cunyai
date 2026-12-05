@@ -29,11 +29,14 @@ the conversation. Other chatbots get the same answer as text.
 
 - **A loop:** our loop (green) over the plain shortest loop (grey dashes), the start, and three
   numbers: injury crashes on our loop, on the shortest loop, and how many fewer, with the
-  distance, minutes and daylight or after dark. The legend chips hide or show each loop.
-- **Re-plan from the map:** 3 / 5 / 8 / 10 km and Day / After dark buttons ask the planner
-  again (MCP `tools/call` through the chat), no new message needed. The chatbot is told what
-  the person now sees (`ui/update-model-context`), so a follow-up question uses the new loop.
-  The buttons show only where the chat lets a map call tools.
+  distance, minutes and the hour it was planned for. The legend chips hide or show each loop.
+- **Re-plan from the map:** 3 / 5 / 8 / 10 km buttons and an hour bar ("Run at 11 AM", the
+  same slider as the map site: drag, let go, and the same loop is planned for that hour) ask
+  the planner again (MCP `tools/call` through the chat), no new message needed. There is no
+  day / after-dark switch: whether it's dark follows the hour and the real sunset. The chatbot
+  is told what the person now sees (`ui/update-model-context`), so a follow-up question uses
+  the new loop.
+  The buttons and the bar show only where the chat lets a map call tools.
 - **Hotspots:** the search circle, an orange dot on each listed street's worst block (bigger =
   more crashes), and the ranked list; click a street to zoom to it.
 - **Open full map** opens the map site at the same spot; full screen where the chat offers it.

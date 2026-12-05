@@ -100,28 +100,6 @@ body {
 #topbar h1 { margin: 0; font-size: 18px; letter-spacing: 0.2px; }
 .tagline { margin: 0; font-size: 12px; color: #aab4bd; }
 
-#modes {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  background: rgba(255, 255, 255, 0.08);
-  border-radius: 999px;
-}
-
-.mode {
-  padding: 7px 14px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: #d5dbe0;
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.mode:hover { color: #fff; }
-.mode[aria-checked="true"][data-mode="day"]   { background: var(--route); color: #fff; }
-.mode[aria-checked="true"][data-mode="night"] { background: var(--night); color: #fff; }
-
 /* ---------- Three columns ---------- */
 #layout {
   flex: 1;
@@ -668,7 +646,7 @@ textarea:focus, input:focus, button:focus-visible {
   #topbar, #sheet-bar, #map-legend, #time-card, .map-btn, #follow-status, #map-loading, #map-warnings { touch-action: none; }
   #planner, #results { touch-action: pan-y; }
 
-  /* Top bar: one row. The logo stands in for the name; the three modes share the rest. */
+  /* Top bar: one row, the logo and the name (the tagline waits for a wider screen). */
   #topbar {
     flex-wrap: nowrap;
     gap: 8px;
@@ -677,9 +655,8 @@ textarea:focus, input:focus, button:focus-visible {
     padding-left: max(10px, env(safe-area-inset-left, 0px));
     padding-right: max(10px, env(safe-area-inset-right, 0px));
   }
-  .brand > div { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  #modes { flex: 1; }
-  .mode { flex: 1; min-height: 40px; padding: 8px 4px; font-size: 13px; white-space: nowrap; }
+  #topbar h1 { font-size: 17px; }
+  .tagline { display: none; }
 
   /* The map takes everything between the top bar and the bottom bar. */
   #layout { display: block; position: relative; overflow: hidden; overflow: clip; }

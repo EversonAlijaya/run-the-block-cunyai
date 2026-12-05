@@ -52,7 +52,11 @@
 
       <section>
         <label for="start" class="section-title">Start address</label>
-        <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place">
+        <div class="start-row">
+          <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place">
+          <button type="button" id="use-location" class="field-btn">Use my location</button>
+        </div>
+        <p id="start-note" class="field-note" role="status" hidden></p>
       </section>
 
       <section>

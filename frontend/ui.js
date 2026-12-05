@@ -77,16 +77,30 @@
   // The view the page opened with: Recenter goes back to it until a route is drawn.
   const homeView = { center: map.getCenter(), zoom: map.getZoom() };
 
-  // Fit the map to the route, and the dashed shortest loop when there is one.
+  // Show the route as large as the map allows. On a phone that is the route alone, clear of
+  // the banner at the top of the map and the buttons at the bottom; on a wide screen the
+  // dashed shortest loop and the other routes on offer are kept in view too.
+  // The map box may just have changed size (a sheet closed, a warning appeared, the phone's
+  // keyboard went away), so Leaflet measures it again first. The jump is not animated: an
+  // animated zoom that is interrupted leaves the map zoomed out, and Leaflet ignores a fit
+  // asked for while another zoom is still running.
+  const phoneLayout = window.matchMedia("(max-width: 960px)");
   function showRoute() {
     if (!map.hasLayer(routeGroup) || !routeLine.getLatLngs().length) {
       map.setView(homeView.center, homeView.zoom, { animate: true });
       return;
     }
-    const bounds = routeLine.getBounds();
-    if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both loops
-    if (map.hasLayer(altGroup)) altGroup.eachLayer((l) => bounds.extend(l.getBounds())); // and the others
-    map.fitBounds(bounds, { padding: [40, 40], maxZoom: 16 });
+    if (map._animatingZoom) { map.once("zoomend", showRoute); return; }
+    const bounds = L.latLngBounds(routeLine.getLatLngs());
+    if (!phoneLayout.matches) {
+      if (shortestLine.getLatLngs().length) bounds.extend(shortestLine.getBounds()); // show both loops
+      if (map.hasLayer(altGroup)) altGroup.eachLayer((l) => bounds.extend(l.getBounds())); // and the others
+    }
+    map.stop();
+    map.invalidateSize({ animate: false });
+    map.fitBounds(bounds, phoneLayout.matches
+      ? { paddingTopLeft: [20, 66], paddingBottomRight: [20, 96], maxZoom: 17, animate: false }
+      : { padding: [40, 40], maxZoom: 16, animate: false });
   }
   $("#recenter").addEventListener("click", showRoute);
 
@@ -112,6 +126,19 @@
     }
     routeGroup.eachLayer((l) => l.bringToFront());
     if (fit) showRoute();
+  }
+
+  // Fit now, and once more when the page has settled (the phone's sheet has finished sliding
+  // away, a warning has appeared under the map).
+  let fitAgain = null;
+  function showRouteWhenSettled() {
+    showRoute();
+    clearTimeout(fitAgain);
+    fitAgain = setTimeout(showRoute, 400);
+  }
+  // A finger or mouse on the map means the runner is looking around: leave the view alone.
+  for (const type of ["pointerdown", "touchstart", "wheel"]) {
+    map.getContainer().addEventListener(type, () => clearTimeout(fitAgain), { passive: true });
   }
 
   // ---------- Reading and setting the controls ----------
@@ -403,6 +430,77 @@
     el.hidden = lines.length === 0;
   }
 
+  // The planner (rtb/) answers some long loops with "That start point is more than 300 m
+  // from any loaded street", though the start is fine: seen for 12 and 13 km from BMCC, where
+  // 11 km from the same start works. Say what the runner can do about it instead.
+  function explainPlanError(message, request) {
+    if (!/300 m from any loaded street/.test(message)) return message;
+    const asked = request && !request.text ? `a ${request.distance_km} km loop` : "a loop that long";
+    return `The planner couldn't build ${asked} from this start. Try a shorter distance. ` +
+           "If short loops fail too, the start is outside the streets we have loaded.";
+  }
+
+  // ---------- "Use my location" ----------
+  // Fills the start box with the address nearest the runner. The planner takes a start as an
+  // address, so the position is turned into one by NYC's own address service (GeoSearch, from
+  // NYC Planning Labs), the same one the planner uses to find addresses.
+  const REVERSE_URL = "https://geosearch.planninglabs.nyc/v2/reverse";
+  const NYC_BOX = { south: 40.47, north: 40.93, west: -74.27, east: -73.68 };
+
+  function showStartNote(text, isError) {
+    const note = $("#start-note");
+    note.textContent = text;
+    note.classList.toggle("error", Boolean(isError));
+    note.hidden = !text;
+  }
+
+  function whereAmI() {
+    return new Promise((resolve, reject) => {
+      navigator.geolocation.getCurrentPosition(resolve, reject,
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    });
+  }
+
+  async function useMyLocation() {
+    const button = $("#use-location");
+    if (!window.isSecureContext || !navigator.geolocation) {
+      showStartNote("This browser can't share its location here. Type an address instead.", true);
+      return;
+    }
+    button.disabled = true;
+    button.textContent = "Locating…";
+    showStartNote("Finding you… allow location if your browser asks.", false);
+    try {
+      const { latitude: lat, longitude: lng } = (await whereAmI()).coords;
+      if (lat < NYC_BOX.south || lat > NYC_BOX.north || lng < NYC_BOX.west || lng > NYC_BOX.east) {
+        throw new Error("You seem to be outside New York City. Run the Block plans routes in " +
+                        "the five boroughs only: type an NYC address instead.");
+      }
+      const response = await fetch(`${REVERSE_URL}?point.lat=${lat.toFixed(5)}&point.lon=${lng.toFixed(5)}&size=1`);
+      const found = response.ok ? await response.json() : null;
+      const place = found && found.features && found.features[0] && found.features[0].properties;
+      if (!place || !place.label) throw new Error("Couldn't find an address near you. Type one instead.");
+      // "310 GREENWICH STREET, New York, NY, USA" -> "310 GREENWICH STREET, Manhattan"
+      $("#start").value = place.name && place.borough ? `${place.name}, ${place.borough}` : place.label;
+      showStartNote("Start set to the address nearest you.", false);
+    } catch (err) {
+      const reasons = {
+        1: "Location is blocked for this site. Allow it in your browser's site settings, or type an address.",
+        2: "Your location isn't available right now. Type an address instead.",
+        3: "Finding your location took too long. Try again, or type an address.",
+      };
+      // A GeolocationPositionError has a code; anything else carries its own message.
+      const blocked = typeof err.code === "number" && reasons[err.code];
+      showStartNote(blocked || (err instanceof TypeError
+        ? "Couldn't reach the address service. Type an address instead." : err.message), true);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Use my location";
+    }
+  }
+  $("#use-location").addEventListener("click", useMyLocation);
+  $("#start").addEventListener("input", () => showStartNote("", false));
+
   // ---------- Planning ----------
   async function findRoute(includeText) {
     if (state.busy) return;
@@ -413,8 +511,10 @@
     $("#map-loading").hidden = false; // spinner over the map until the answer arrives
     document.dispatchEvent(new CustomEvent("rtb:planning"));
     showPlanMessage(["The first route in a new area takes a few seconds while its streets load."], false);
+    let request = null;
     try {
-      const plan = await planRoute(buildRequest(includeText));
+      request = buildRequest(includeText);
+      const plan = await planRoute(request);
       syncControls(plan.request);
       basePlan = plan;
       options = [plan.route, ...(plan.alternatives || [])]; // older APIs send no alternatives
@@ -426,9 +526,10 @@
       state.hasRoute = true;
       // The phone layout (mobile.js) puts the form away and shows the route in its bottom bar.
       document.dispatchEvent(new CustomEvent("rtb:route", { detail: plan }));
+      showRouteWhenSettled(); // after the phone's sheet has been told to close
     } catch (err) {
       console.error(err);
-      showPlanMessage([err.message], true);
+      showPlanMessage([explainPlanError(err.message, request)], true);
       document.dispatchEvent(new CustomEvent("rtb:plan-failed"));
     } finally {
       state.busy = false;

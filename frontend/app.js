@@ -198,6 +198,12 @@ L.HeatLayer.prototype._redraw = function () {
   else this._frame = null;
 };
 
+// Once a zoom has finished, draw the heat again for the map as it now is. A zoom that was cut
+// short (seen on iPhones) could otherwise leave the heat scaled and shifted off the streets.
+map.on("zoomend", () => {
+  for (const heat of Object.values(heatLayers)) if (map.hasLayer(heat)) heat._reset();
+});
+
 // One heat layer per entry in LAYERS, made now and filled with points when first shown, so
 // the page loads only what it shows (the streetlight layer waits for "After dark").
 const heatLayers = {};

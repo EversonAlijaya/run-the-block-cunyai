@@ -17,6 +17,7 @@ Keys stay in .env, which git ignores. Never paste a key into code.
 
 from __future__ import annotations
 
+import difflib
 import json
 import os
 import re
@@ -116,21 +117,99 @@ def label_matches(place: str, label: str) -> bool:
                for word in (asked - GENERIC_PLACE_WORDS) or asked)
 
 
+# Spelling fixes before the place search. NYC GeoSearch has none: "washinton square park" came
+# back as Alben Square in Brooklyn, "prospct park" as a dog park, "unoin square" as Lafayette
+# Square. These are the names runners type most; a misspelled word is swapped for the closest
+# one here (difflib, 80% alike) and the search runs again. The search still finds the place.
+KNOWN_PLACE_NAMES = (
+    "Washington Square Park", "Central Park", "Prospect Park", "Union Square", "Madison Square Park",
+    "Tompkins Square Park", "Bryant Park", "Battery Park", "Hudson River Park", "Riverside Park",
+    "East River Park", "Carl Schurz Park", "Morningside Park", "Marcus Garvey Park",
+    "Fort Tryon Park", "Inwood Hill Park", "Highbridge Park", "Randalls Island", "Roosevelt Island",
+    "Governors Island", "Brooklyn Bridge Park", "McCarren Park", "Fort Greene Park",
+    "Domino Park", "Marsha P Johnson State Park", "Sunset Park", "Owls Head Park",
+    "Marine Park", "Coney Island Boardwalk", "Bushwick Inlet Park", "Red Hook Park",
+    "Astoria Park", "Flushing Meadows Corona Park", "Forest Park", "Van Cortlandt Park",
+    "Pelham Bay Park", "Bronx Park", "Clove Lakes Park", "The High Line", "Chelsea Piers",
+    "Times Square", "Grand Central Terminal", "Penn Station", "Columbus Circle", "Lincoln Center",
+    "Herald Square", "Rockefeller Center", "Stuyvesant Town", "Chinatown", "Greenwich Village",
+    "Williamsburg", "Greenpoint", "Bushwick", "Park Slope", "Bay Ridge", "Harlem", "Astoria",
+    "Long Island City", "Washington Heights", "Lower East Side", "Battery Park City", "Tribeca",
+    "Barclays Center", "Brooklyn Bridge", "Manhattan Bridge", "Williamsburg Bridge",
+    "Queensboro Bridge", "Columbia University", "New York University", "Brooklyn College",
+    "Hunter College", "Baruch College", "City College", "Pratt Institute",
+    "Broadway", "Amsterdam Avenue", "Columbus Avenue", "Lexington Avenue", "Madison Avenue",
+    "Lafayette Street", "Bowery", "Houston Street", "Delancey Street", "Canal Street",
+    "Chambers Street", "Bleecker Street", "Christopher Street", "Flatbush Avenue",
+    "Atlantic Avenue", "Bedford Avenue", "Myrtle Avenue", "DeKalb Avenue", "Fulton Street",
+    "Ocean Parkway", "Eastern Parkway", "Kent Avenue", "Riverside Drive", "Central Park West",
+)
+SPELLING_WORDS = sorted({w for name in KNOWN_PLACE_NAMES for w in re.findall(r"[a-z]+", name.lower())
+                         if len(w) >= 4})
+SHORT_FORMS = {"sq": "square", "pk": "park", "prk": "park", "pkwy": "parkway"}
+
+
+def fix_spelling(place: str) -> str:
+    """'washinton sq park' -> 'washington square park'. Words already right, numbers and words
+    too short or too far from any known name are kept as typed."""
+    out = []
+    for token in place.split():
+        word = token.lower().strip(".,")
+        if word in SHORT_FORMS:
+            out.append(SHORT_FORMS[word])
+        elif len(word) >= 4 and word.isalpha() and word not in SPELLING_WORDS:
+            close = difflib.get_close_matches(word, SPELLING_WORDS, n=1, cutoff=0.8)
+            out.append(close[0] if close else token)
+        else:
+            out.append(token)
+    return " ".join(out)
+
+
 def geocode(place: str) -> tuple[str, float, float] | None:
     """(label, lat, lon) for an NYC place or address, or None if nothing is found (or the
-    best answer is a different place, see label_matches).
+    best answer is a different place, see label_matches). Also searches with the spelling
+    fixed (fix_spelling), and keeps the answer as typed only if it has every word typed:
+    "tompkins sqare park" as typed finds Tompkins Park in Brooklyn, not Tompkins Square Park.
     Raises ValueError if the place is clearly outside NYC."""
+    found, complete = _geosearch(place)
+    fixed = fix_spelling(place)
+    if complete or fixed.lower() == place.lower():
+        return found
+    found_fixed, _ = _geosearch(fixed)
+    return found_fixed or found
+
+
+def _geosearch(place: str) -> tuple[tuple[str, float, float] | None, bool]:
+    """The best GeoSearch answer for `place` and whether its name has every word typed.
+    Of the top 5 that fit (label_matches), the one sharing the most typed words wins, so
+    "brooklyn bridge park" finds the park, not 37 Brooklyn Bridge; ties keep GeoSearch's order."""
     r = requests.get(GEOSEARCH_URL, params={"text": place, "size": 5}, timeout=10)
     r.raise_for_status()
+    asked = _place_words(place)
+    names = asked - GENERIC_PLACE_WORDS  # "bradford" in "Bradford Street Brooklyn"
+
+    def has(found: set, word: str) -> bool:  # as in label_matches: "met" -> "metropolitan"
+        return word in found or (len(word) >= 3 and any(f.startswith(word) for f in found))
+
+    def shared(f) -> int:
+        found = _place_words(f["properties"].get("label", "").split(",")[0])
+        return sum(has(found, w) for w in asked)
+
+    def complete(f) -> bool:
+        found = _place_words(f["properties"].get("label", "").split(",")[0])
+        return all(has(found, w) for w in names or asked)
+
     features = [f for f in r.json().get("features") or []
-                if label_matches(place, f["properties"].get("label", ""))]  # best one that fits
+                if label_matches(place, f["properties"].get("label", ""))]  # ones that fit
     if not features:
-        return None
-    lon, lat = features[0]["geometry"]["coordinates"][:2]
+        return None, False
+    best = max(features, key=shared)  # max keeps the first of equals
+    lon, lat = best["geometry"]["coordinates"][:2]
     if not in_nyc(lat, lon):
         raise ValueError(f"'{place}' looks like it is outside New York City. "
                          "Run the Block plans routes in the five boroughs only.")
-    return tidy_label(features[0]["properties"].get("label", place)), float(lat), float(lon)
+    label = tidy_label(best["properties"].get("label", place))
+    return (label, float(lat), float(lon)), complete(best)
 
 
 def tidy_label(label: str) -> str:
@@ -250,8 +329,9 @@ City. Answer with JSON only, using exactly these keys:
 {"start_place": string or null, "distance_km": number or null, "time_24h": "HH:MM" or null,
  "day": "today" or "tomorrow", "avoid_busy_roads": true or false, "prefer_parks": true or false,
  "end_at_track": true or false}
-Rules: start_place is the place or address exactly as written (a park, a school, a street
-corner, a neighborhood), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
+Rules: start_place is the place or address as written (a park, a school, a street corner, a
+neighborhood) with obvious spelling mistakes fixed ("washinton sq park" -> "Washington Square
+Park"), or null. Miles -> km (1 mi = 1.609 km); a 5k is 5 km, a 10k is 10 km.
 "tonight" = 21:00, "this evening" = 19:00, "this morning" or "morning" = 07:00, "lunch" = 12:30.
 If no time is given, time_24h is null (= now). avoid_busy_roads is true if they ask to avoid
 traffic, busy or big roads, or want the safest route. prefer_parks is true if they ask for
@@ -285,7 +365,7 @@ def _rules_parse(text: str) -> dict:
     elif re.search(r"morning|sunrise", t):
         out["time_24h"] = "07:00"
     if m := re.search(r"\b(?:from|starting at|start at|near|desde|cerca de)\s+(.+?)"
-                      r"(?=\s+(?:at|tonight|this|tomorrow|today|in the|around|avoid|and|along|through|via|by|past|with|for|,)\b|[,.!?]|$)", t):
+                      r"(?=\s+(?:at|from|until|till|starting|tonight|this|tomorrow|today|in the|around|avoid|and|along|through|via|by|past|with|for|,)\b|[,.!?]|$)", t):
         out["start_place"] = m.group(1).strip()
     # "from Washington Square Park" names a start, not a wish to run through parks.
     rest = t.replace(out["start_place"], " ") if out["start_place"] else t

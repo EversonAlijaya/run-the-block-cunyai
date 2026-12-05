@@ -583,3 +583,54 @@ def test_warm_up_never_raises(city, capsys):
     planner.prepare(city)
     planner.warm_up(("BMCC",))                    # known start: no lookup, uses the loaded city
     assert "ready: BMCC" in capsys.readouterr().out
+
+
+def test_misspelled_places_are_fixed_before_the_search():
+    """NYC GeoSearch has no spelling correction ("washinton square park" came back as Alben
+    Square in Brooklyn), so known place words are fixed first. Right words stay as typed."""
+    assert ai.fix_spelling("washinton square park") == "washington square park"
+    assert ai.fix_spelling("washingtn sq park") == "washington square park"
+    assert ai.fix_spelling("prospct park") == "prospect park"
+    assert ai.fix_spelling("tompkins sqare park") == "tompkins square park"
+    for typed in ("199 Chambers St", "Halsey Street", "Jackson Heights", "Met Museum"):
+        assert ai.fix_spelling(typed) == typed
+
+
+def test_geocode_uses_the_fixed_spelling_unless_the_typed_answer_is_complete(monkeypatch):
+    answers = {  # what GeoSearch says for each text (labels from the live service)
+        "washinton square park": ["ALBEN SQUARE, Brooklyn, NY, USA"],
+        "washington square park": ["WASHINGTON SQUARE, New York, NY, USA",
+                                   "WASHINGTON SQUARE PARK, New York, NY, USA"],
+        "tompkins sqare park": ["TOMPKINS PARK, Brooklyn, NY, USA"],
+        "tompkins square park": ["TOMPKINS SQUARE PARK, New York, NY, USA"],
+        "Bradford Street Brooklyn": ["336 BRADFORD STREET, Brooklyn, NY, USA"],
+        "Bedford Street Brooklyn": ["10 BEDFORD STREET, New York, NY, USA"],
+    }
+    asked = []
+
+    class Reply:
+        def __init__(self, text):
+            self.labels = answers.get(text, [])
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"features": [{"properties": {"label": label},
+                                  "geometry": {"coordinates": [-73.99, 40.73]}} for label in self.labels]}
+
+    def get(url, params, timeout):
+        asked.append(params["text"])
+        return Reply(params["text"])
+
+    monkeypatch.setattr(ai.requests, "get", get)
+    assert ai.geocode("washinton square park")[0].startswith("Washington Square Park")  # most words
+    assert ai.geocode("tompkins sqare park")[0].startswith("Tompkins Square Park")
+    asked.clear()
+    assert ai.geocode("Bradford Street Brooklyn")[0].startswith("336 Bradford Street")
+    assert asked == ["Bradford Street Brooklyn"]  # complete as typed: no second search
+
+
+def test_rules_stop_the_start_place_at_a_time():
+    out = ai._rules_parse("5k from washinton square park from 5pm")
+    assert out["start_place"] == "washinton square park" and out["time_24h"] == "17:00"

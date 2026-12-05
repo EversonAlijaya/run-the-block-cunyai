@@ -190,6 +190,18 @@ def match_to_segments(conn, table: str, key: str, new_borough: str | None = None
     print(f"  {table}: {matched:,} of {total:,} matched to a street segment")
 
 
+def add_map_index(conn, table: str, key: str, filter_columns: tuple[str, ...] = ()) -> None:
+    """The index the map's heat layers read through (frontend/app.js). The map asks the public
+    API for latitude,longitude 1,000 rows at a time, ordered by `key`, with optional filters on
+    `filter_columns`. With all of them in the index, a page is read from the index alone: no
+    whole-table scan and sort per page, which made pages pass the public role's 3 s statement
+    timeout ("canceling statement due to statement timeout") while the map loaded.
+    Not a partial index: the API sends filter values as parameters, so Postgres can't always
+    tell that a partial index fits. Index-only reads need VACUUM to have run since the load."""
+    columns = ", ".join(("latitude", "longitude", *filter_columns))
+    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {table}_map_idx ON {table} ({key}) INCLUDE ({columns})"))
+
+
 def add_segment_columns(conn, table: str) -> None:
     """Columns every point table has, so it can be matched to street_segments."""
     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS segment_id TEXT"))

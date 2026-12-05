@@ -14,7 +14,7 @@ from datetime import date, timedelta
 import pandas as pd
 from sqlalchemy import text
 
-from common import (add_segment_columns, allow_public_read, check_ours, drop_if_ours,
+from common import (add_map_index, add_segment_columns, allow_public_read, check_ours, drop_if_ours,
                     get_engine, mark_ours, match_to_segments, socrata_download)
 
 SCRIPT = "load_crashes.py"
@@ -108,6 +108,8 @@ def load(df: pd.DataFrame, engine) -> None:
 
         # The spatial index, so "crashes near this street" queries are fast.
         conn.execute(text(f"CREATE INDEX crashes_location_idx ON {TABLE} USING GIST (location)"))
+        add_map_index(conn, TABLE, "collision_id", ("number_of_pedestrians_injured", "number_of_pedestrians_killed",
+                                                         "number_of_cyclist_injured", "number_of_cyclist_killed"))  # the map's pages (frontend/app.js)
         add_segment_columns(conn, TABLE)
         conn.execute(text(f"ANALYZE {TABLE}"))
 

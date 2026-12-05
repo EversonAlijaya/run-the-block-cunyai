@@ -65,9 +65,21 @@ CARFREE_CRIME_INDEX = 1.0      # paths away from streets have no crime matched t
 # on car-free paths. Change them here; scripts/compare_modes.py tests other versions.
 MODES = {
     "day":  {"crash": 1.0, "lighting": 0.0, "crime": 0.25, "heat": 0.0, "park_bonus": -0.3},
-    "dark": {"crash": 1.0, "lighting": 1.0, "crime": 0.5, "heat": 0.0, "park_bonus": -0.1},
+    # After dark, car-free park paths and greenways get no bonus: they empty out at night, the
+    # data has no foot traffic to show it, and NYPD reports barely reach paths away from streets.
+    # The runner can still ask for them (Prefer parks): PARK_BONUS_ASKED_AFTER_DARK.
+    "dark": {"crash": 1.0, "lighting": 1.0, "crime": 0.5, "heat": 0.0, "park_bonus": 0.0},
     "heat": {"crash": 0.8, "lighting": 0.0, "crime": 0.0, "heat": 1.0, "park_bonus": -0.3},
 }
+PARK_BONUS_ASKED_AFTER_DARK = -0.1  # Prefer parks after dark: a small nudge, the old default
+
+
+def park_bonus(mode: str, prefer_parks: bool) -> float:
+    """What a car-free path's risk changes by: the mode's bonus, doubled when the runner prefers
+    parks; after dark only when they ask."""
+    if mode == "dark":
+        return PARK_BONUS_ASKED_AFTER_DARK if prefer_parks else 0.0
+    return MODES[mode]["park_bonus"] * (2 if prefer_parks else 1)
 
 
 def crime_weight(mode: str) -> float:
@@ -255,8 +267,7 @@ class RiskModel:
         if getattr(self, "has_crime", False):
             r = r + crime_weight(mode) * self.crime_index[h]
         # Heat layer (stretch): no heat data loaded yet, so w["heat"] has nothing to multiply.
-        bonus = w["park_bonus"] * (2 if prefer_parks else 1)
-        r = r + bonus * self.carfree.astype(float)
+        r = r + park_bonus(mode, prefer_parks) * self.carfree.astype(float)
         return r.clip(lower=MIN_RISK)
 
     def hurt_near_hour(self, segment_ids, hour: float, window_h: float = 2.0) -> float:

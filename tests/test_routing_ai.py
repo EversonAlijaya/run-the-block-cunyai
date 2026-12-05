@@ -1,6 +1,7 @@
 """Run with:  python -m pytest -q
 Uses the fake grid from rtb.data.synthetic_city, so it needs no database and no internet."""
 
+import json
 import re
 from datetime import datetime
 
@@ -456,6 +457,52 @@ def test_geocoder_offline_falls_back(monkeypatch):
     assert req.start_name.startswith("BMCC") and req.notes and req.km == pytest.approx(10)
 
 
+def test_rules_summary_quotes_crash_counts_not_the_risk_score():
+    facts = {"route_km": 5.0, "start": "Washington Square Park", "minutes_at_6_min_per_km": 30,
+             "risk_score_reduction_pct": 29, "injury_crashes_passed": 9,
+             "plain_route_injury_crashes_passed": 54, "crash_hotspots_avoided": 0,
+             "plain_route_people_hurt_near_this_hour": 0, "route_people_hurt_near_this_hour": 0,
+             "dark": True}
+    text = ai._rules_explain(facts)
+    assert "fewer reported crashes than the most direct loop: 9 police-reported injury crashes, against 54" in text
+    assert "29%" not in text and "% fewer" not in text
+    one = ai._rules_explain({**facts, "injury_crashes_passed": 1, "plain_route_injury_crashes_passed": 1})
+    assert "as many reported crashes as the most direct loop: 1 police-reported injury crash" in one
+
+
+def test_reply_language_is_decided_in_code():
+    assert ai.reply_language("") == "English"
+    assert ai.reply_language("from Washington Square Park to Battery Park at 9pm") == "English"
+    assert ai.reply_language("5 km loop from Washington Square Park at 9pm") == "English"
+    assert ai.reply_language("3 mile run from BMCC tonight, avoid busy roads") == "English"
+    assert ai.reply_language("una ruta de 5 km desde Washington Square Park esta noche") == "Spanish"
+    assert ai.reply_language("quiero correr 3 millas cerca de BMCC") == "Spanish"
+    assert ai.reply_language("从华盛顿广场公园跑5公里") == "the language of the request"
+
+
+def test_explain_sends_the_reply_language(monkeypatch):
+    sent = {}
+    def fake_llm(system, user):
+        sent["system"], sent["user"] = system, json.loads(user)
+        return {"explanation": "ok"}, "gemini"
+    monkeypatch.setattr(ai, "_llm_json", fake_llm)
+    ai.explain_route({"route_km": 5}, "5 km loop from Washington Square Park at 9pm")
+    assert sent["user"]["reply_language"] == "English"
+    assert "reply_language" in sent["system"] and "Spanish" not in sent["system"]
+
+
+def test_no_park_bonus_after_dark_unless_asked(model, city):
+    """Car-free paths empty out at night: no nudge onto them unless the runner asks."""
+    from rtb.risk import park_bonus
+    assert park_bonus("dark", False) == 0.0 and park_bonus("dark", True) < 0
+    assert park_bonus("day", False) < 0 and park_bonus("day", True) == 2 * park_bonus("day", False)
+    seg = model.segments
+    park = seg["name"] == "Park Path"
+    plain = model.risk(21, mode="dark")[park]
+    asked = model.risk(21, mode="dark", prefer_parks=True)[park]
+    assert (asked <= plain).all() and asked.mean() < plain.mean()
+
+
 def test_park_bonus_by_mode(model, city):
     seg = city.segments.set_index("segment_id")
     park = seg["name"] == "Park Path"
@@ -573,7 +620,7 @@ def test_post_plan_matches_the_app_contract(monkeypatch):
             assert route["minutes"] > 0 and route["length_m"] > 0
             weights = route["risk"]["weights"]                       # night mode
             assert weights["crash"] == 1.0 and weights["lighting"] == 1.0
-            assert weights["crime"] == 0.5 and weights["park_bonus"] == -0.1
+            assert weights["crime"] == 0.5 and weights["park_bonus"] == 0.0  # no park nudge at night
             assert route["risk"]["crime_severity"]["ROBBERY"] == 1.0
         cmp = plan["comparison"]
         assert cmp["score_difference"] == plan["shortest"]["risk"]["score"] - plan["route"]["risk"]["score"]
@@ -722,7 +769,7 @@ def test_city_without_crime_data_still_plans(city):
     m = RiskModel().fit(no_crime)
     assert not m.has_crime and (m.crime_reports == 0).all()
     assert np.allclose(m.risk(22, mode="dark"),
-                       (m.crash_index[22] + m.light_index - 0.1 * m.carfree).clip(lower=0.05))
+                       (m.crash_index[22] + m.light_index).clip(lower=0.05))  # no park bonus after dark
 
 
 def test_app_reports_the_crime_layer_and_what_counted(monkeypatch):
@@ -968,7 +1015,8 @@ def test_alternative_routes_to_an_end_are_really_different(model, city):
 
 def test_rules_explanation_says_route_for_a_to_b():
     facts = {"route_km": 2.1, "start": "BMCC", "end": "Pier 25", "minutes_at_6_min_per_km": 13,
-             "risk_reduction_pct": 30, "crash_hotspots_avoided": 1,
+             "risk_score_reduction_pct": 30, "crash_hotspots_avoided": 1,
+             "injury_crashes_passed": 2, "plain_route_injury_crashes_passed": 9,
              "plain_route_people_hurt_near_this_hour": 0, "route_people_hurt_near_this_hour": 0,
              "dark": False}
     text = ai._rules_explain(facts)

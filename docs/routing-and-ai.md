@@ -50,9 +50,9 @@ API") and gets that exact shape back: `request`, `route`, `shortest`, `alternati
 the same length rule, each sharing at most half its blocks (`MAX_SHARED`) with the route and
 with each other. Problems come back as `{"error": "..."}`.
 
-- `mode`: `"day"`, `"night"` or `"heat"`. Pressing After dark at noon plans for 9 PM tonight
-  (and Daytime after dark plans for noon), so the crash timing matches the mode; the chosen
-  time is in `request.time`.
+- `mode`: `"day"`, `"night"` or `"heat"`, used only when no `hour` comes (old `?mode=night`
+  links): night at noon plans for 9 PM tonight, so the crash timing matches the mode; the
+  chosen time is in `request.time`. The page has no day / after-dark buttons any more.
 - `hour`: optional 0–23 from the page's time slider. Plans for that hour today and sets day or
   dark by the real sunset (`is_dark`). Plans are per hour: without `hour`, now is rounded to the
   nearest hour. A time in the text wins.
@@ -75,7 +75,7 @@ The API also serves an MCP connector at `/mcp` (`rtb/mcp_server.py`): add
 for a route in a chat. Two read-only tools, `plan_running_loop` and `crash_hotspots_near`, on
 the same planner, with no AI calls on our side. In Claude and ChatGPT both tools come with an
 interactive map in the chat (MCP Apps, `rtb/static/chat_map.html`): our loop over the shortest
-loop, with buttons to re-plan the distance or switch to after dark. Setup per chatbot and how
+loop, with distance buttons and an hour bar to re-plan it. Setup per chatbot and how
 the map works: `docs/mcp.md`.
 
 ## How it works (for the slides)

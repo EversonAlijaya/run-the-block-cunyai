@@ -324,7 +324,7 @@ def plan(text: str | None = None, *, start: tuple[float, float] | None = None,
 
     text:  what the runner typed, e.g. "5k loop from Washington Square Park tonight".
     start, km/miles, when, mode ("day" / "dark" / "heat"), avoid_busy, prefer_parks:
-           values set in the app (map click, distance buttons, mode buttons) override the text.
+           values set in the app (map click, distance buttons, time slider) override the text.
     """
     if city is not None:
         prepare(city)

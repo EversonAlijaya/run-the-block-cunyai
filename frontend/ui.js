@@ -1,5 +1,5 @@
-// The app around the map: mode buttons, the request form on the left, the route on the map,
-// and the risk breakdown on the right. Routes come from Luigi's route API through planRoute()
+// The app around the map: the request form on the left, the route and the time slider on the
+// map, and the risk breakdown on the right. Routes come from Luigi's route API through planRoute()
 // in plan.js (POST /plan, the format in frontend/README.md).
 
 (() => { // own scope: share only through window.RTB / window.RTB_PLAN
@@ -10,7 +10,8 @@
   };
   const theme = window.RTB.theme;
   const colors = () => COLORS[theme.isDark() ? "dark" : "light"];
-  const MODE_NAMES = { day: "Daytime", night: "After dark" };
+  // The planner decides day or dark from the slider's hour and the real sunset (no buttons).
+  const MODE_NAMES = { day: "daylight", night: "the dark" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
   const MODE_LAYERS = { day: ["crash", "crime"], night: ["crash", "lighting", "crime"] };
@@ -161,7 +162,6 @@
 
   function setMode(mode) {
     state.mode = mode;
-    $$(".mode").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.mode === mode)));
     setHeatVisible("crashes", true);
     setHeatVisible("lights", mode === "night");
   }
@@ -182,7 +182,7 @@
   }
 
   // The whole form is always sent. With text, what the text says wins and the form fills in
-  // the rest (the API decides). Mode and distance clicks re-plan without the text.
+  // the rest (the API decides). Distance clicks and the slider re-plan without the text.
   function buildRequest(includeText) {
     const text = $("#ask").value.trim();
     const address = $("#start").value.trim();
@@ -196,7 +196,7 @@
       end: toEnd ? { address: endAddress } : null, // null = a loop back to the start
       distance_km: selectedKm(),
       mode: state.mode,
-      // The time slider's hour, or null after a mode button (the planner picks the hour then).
+      // The time slider's hour (null only for a ?mode= link: the planner picks the hour then).
       hour: state.useHour ? state.hour : null,
       preferences: readPreferences(),
     };
@@ -223,8 +223,8 @@
 
   // ---------- Time slider ----------
   // Plans are per hour. Dragging shows the hour; letting go re-plans for it, and the planner
-  // switches Daytime / After dark by the real sunset. A mode button lets the planner pick the
-  // hour again, and the slider follows the answer.
+  // decides day or dark by the real sunset. A plan read from the plain-English box ("tonight")
+  // moves the slider to the hour it used.
   const hourLabel = (h) => `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}`;
   // Two sliders show the same hour: the map's, and the plan form's (phones, where the form
   // covers the map's). The form's only picks the hour; "Find my route" plans it.
@@ -648,14 +648,7 @@
     findRoute(true);
   });
 
-  // Changing the mode or the distance re-plans the route on screen, from the buttons alone.
-  $$(".mode").forEach((button) => button.addEventListener("click", () => {
-    if (button.dataset.mode === state.mode) return;
-    setMode(button.dataset.mode);
-    state.useHour = false; // the planner picks an hour for this mode; the slider follows
-    if (state.hasRoute) findRoute(false);
-  }));
-
+  // Changing the distance re-plans the route on screen, from the buttons alone.
   $$("#distances button").forEach((button) => button.addEventListener("click", () => {
     const value = button.dataset.km;
     setDistance(value === "other" ? Number($("#other-km").value) || 8 : Number(value));
@@ -664,11 +657,12 @@
   }));
 
   // ---------- Start ----------
-  // Optional: ?mode=night&km=10&go plans a route right away; ?ask=... fills the text box first.
+  // Optional: ?km=10&go plans a route right away; ?ask=... fills the text box first. An old
+  // ?mode=night link still works: the planner picks a dark hour and the slider follows.
   const params = new URLSearchParams(window.location.search);
   setMode(MODE_NAMES[params.get("mode")] ? params.get("mode") : "day");
   setHour(nycHour(new Date().toISOString()));
-  state.useHour = !params.has("mode"); // a ?mode= link plans for that mode, like the buttons
+  state.useHour = !params.has("mode"); // a ?mode= link plans for that mode
   if (Number(params.get("km")) > 0) setDistance(Number(params.get("km")));
   if (params.has("ask")) $("#ask").value = params.get("ask");
   if (params.has("go")) findRoute(true);

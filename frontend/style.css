@@ -5,6 +5,7 @@
   --crash: #E8590C;
   --night: #364FC7;
   --heat: #C92A2A;
+  --crime: #862E9C;
   --ink: #1d2329;
   --muted: #5f6b76;
   --line: #e3e7eb;
@@ -283,6 +284,7 @@ textarea:focus, input:focus, button:focus-visible {
 /* The hot end of each heat layer's gradient in app.js. */
 .swatch.crashes { background: var(--crash); }
 .swatch.lights { background: var(--night); }
+.swatch.crime { background: var(--crime); }
 
 #message {
   margin: 8px 0 0;
@@ -312,6 +314,7 @@ textarea:focus, input:focus, button:focus-visible {
 .bar-row[data-layer="crash"] .fill { background: var(--crash); }
 .bar-row[data-layer="lighting"] .fill { background: var(--night); }
 .bar-row[data-layer="heat"] .fill { background: var(--heat); }
+.bar-row[data-layer="crime"] .fill { background: var(--crime); }
 .bar-label { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; }
 .bar-detail { font-weight: 400; color: var(--muted); font-size: 12px; text-align: right; }
 .bar {

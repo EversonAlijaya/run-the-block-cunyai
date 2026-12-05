@@ -13,6 +13,11 @@ How it works (this is what to say in the pitch and the design doc):
    gets its own risk curve over the day. Hours with little data fall back to the block's
    all-day rate times the citywide hour pattern.
 5. Night mode. After dark, 311 streetlight complaints per 100 m are added, also shrunk.
+   Reported violent crime (NYPD complaints of robbery, assault, sex crimes and murder in
+   outdoor public places) is added too, per 100 m, shrunk, and by hour like crashes. It counts
+   at half weight after dark, and in any mode when the runner asks to avoid crime. It stays
+   light on purpose: complaints are higher where police patrol more, so they partly measure
+   policing, not only danger.
 6. Sidewalks and paths. Crashes are only matched to streets, so a footpath next to or across
    a street takes that street's risk. Paths away from streets (parks, greenways) have no car
    traffic: low crash risk, but in the dark they count as poorly lit.
@@ -43,15 +48,31 @@ SIDEWALK_MATCH_M = 15.0        # a path whose middle is this close to a street s
 CARFREE_CRASH_INDEX = 0.3      # paths away from streets: no cars
 CARFREE_DARK_LIGHT_INDEX = 1.5 # ...but assume they are less lit than an average street
 HOTSPOT_MIN_INJURY_CRASHES = 2 # a "crash hotspot" = a block with at least this many injury crashes
+# How much each reported crime counts (NYPD offense names, as stored by scripts/load_crime.py).
+CRIME_SEVERITY = {
+    "MURDER & NON-NEGL. MANSLAUGHTER": 3.0,
+    "RAPE": 2.0,
+    "SEX CRIMES": 1.5,
+    "ROBBERY": 1.0,
+    "FELONY ASSAULT": 1.0,
+    "ASSAULT 3 & RELATED OFFENSES": 0.5,
+}
+CARFREE_CRIME_INDEX = 1.0      # paths away from streets have no crime matched to them: assume average
+AVOID_CRIME_EXTRA = 0.5        # added to the mode's crime weight when the runner asks to avoid crime
 
 # Step 16 of the build guide: how much each layer counts in each mode (team's starting guesses).
 # risk = crash x crash_index + lighting x light_index + heat x heat_index, plus the park bonus
 # on car-free paths. Change them here; scripts/compare_modes.py tests other versions.
 MODES = {
-    "day":  {"crash": 1.0, "lighting": 0.0, "heat": 0.0, "park_bonus": -0.3},
-    "dark": {"crash": 1.0, "lighting": 1.0, "heat": 0.0, "park_bonus": -0.1},
-    "heat": {"crash": 0.8, "lighting": 0.0, "heat": 1.0, "park_bonus": -0.3},
+    "day":  {"crash": 1.0, "lighting": 0.0, "crime": 0.0, "heat": 0.0, "park_bonus": -0.3},
+    "dark": {"crash": 1.0, "lighting": 1.0, "crime": 0.5, "heat": 0.0, "park_bonus": -0.1},
+    "heat": {"crash": 0.8, "lighting": 0.0, "crime": 0.0, "heat": 1.0, "park_bonus": -0.3},
 }
+
+
+def crime_weight(mode: str, avoid_crime: bool = False) -> float:
+    """How much reported crime counts in this mode (0 = not at all)."""
+    return MODES[mode].get("crime", 0.0) + (AVOID_CRIME_EXTRA if avoid_crime else 0.0)
 MIN_RISK = 0.05                # a block never costs less than its plain length
 
 
@@ -138,6 +159,31 @@ class RiskModel:
         mean_light = max(light_counts[street].sum() / exposure[street].sum(), 1e-9)
         light_index = ((light_counts + k * mean_light) / (exposure + k)) / mean_light
 
+        # Reported violent crime per 100 m, by hour, shrunk like crashes. NYPD writes an unknown
+        # time as 00:00 or 12:00, so both are spread evenly over the day.
+        crimes = getattr(city, "crimes", None)  # older cached city data has no crimes
+        if crimes is None:
+            crimes = pd.DataFrame(columns=["segment_id", "complaint_time", "offense"])
+        crimes = crimes[crimes["segment_id"].isin(seg.index)]
+        self.has_crime = len(crimes) > 0
+        if self.has_crime:
+            cw = crimes["offense"].map(CRIME_SEVERITY).fillna(1.0).to_numpy(dtype=float)
+            ch = _hours(crimes["complaint_time"])
+            ch[np.isclose(ch, 12.0)] = np.nan
+            ckern = hour_kernel(ch, self.bandwidth_h) * cw[:, None]
+            c_hourly = (pd.DataFrame(ckern, index=crimes["segment_id"].to_numpy())
+                        .groupby(level=0).sum().reindex(seg.index).fillna(0.0).to_numpy())
+            c_counts = c_hourly.sum(axis=1)
+            mean_crime = max(c_counts[street].sum() / exposure[street].sum(), 1e-9)
+            crime_rate = (c_counts + k * mean_crime) / (exposure + k)
+            c_share = c_hourly[street].sum(axis=0)
+            c_share = (c_share / c_share.sum() if c_share.sum() > 0 else np.full(24, 1 / 24))
+            c_share = np.maximum(c_share, 1e-6)
+            crime_index = ((c_hourly + kh * crime_rate[:, None] * c_share[None, :])
+                           / (exposure[:, None] + kh)) / (mean_crime * c_share[None, :])
+        else:  # no crime data here: the layer is simply left out
+            crime_index = np.zeros((len(seg), 24))
+
         # Paths and sidewalks: share the risk of the street they run along, or count as car-free.
         parent = self._parent_street(city.segments)
         carfree = np.zeros(len(seg), dtype=bool)
@@ -149,13 +195,16 @@ class RiskModel:
                 j = seg.index.get_loc(p)
                 crash_index[i] = crash_index[j]
                 light_index[i] = light_index[j]
+                crime_index[i] = crime_index[j]
             else:
                 crash_index[i] = CARFREE_CRASH_INDEX
                 light_index[i] = CARFREE_DARK_LIGHT_INDEX
+                crime_index[i] = CARFREE_CRIME_INDEX if self.has_crime else 0.0
                 carfree[i] = True
 
         self.crash_index = pd.DataFrame(crash_index, index=seg.index, columns=range(24))
         self.light_index = pd.Series(light_index, index=seg.index)
+        self.crime_index = pd.DataFrame(crime_index, index=seg.index, columns=range(24))
         self.allday_index = pd.Series(rate / mean_rate, index=seg.index)
         self.hour_share = hour_share
         self.parent_street = parent
@@ -171,6 +220,8 @@ class RiskModel:
         self._crash_hours = pd.DataFrame({"segment_id": crashes["segment_id"].to_numpy(),
                                           "hour": hours, "hurt": hurt.to_numpy()})
         self.light_complaints = pd.Series(light_counts, index=seg.index)
+        self.crime_reports = (crimes.groupby("segment_id").size().reindex(seg.index).fillna(0)
+                              if self.has_crime else pd.Series(0.0, index=seg.index))
         dates = pd.to_datetime(crashes["crash_date"], errors="coerce").dropna()
         self.history_months = (max(1, round((dates.max() - dates.min()).days / 30.4))
                                if len(dates) else 0)
@@ -193,13 +244,16 @@ class RiskModel:
         return dict(zip(joined["segment_id_path"], joined["segment_id_street"]))
 
     def risk(self, hour: float, dark: bool | None = None, mode: str | None = None,
-             prefer_parks: bool = False) -> pd.Series:
+             prefer_parks: bool = False, avoid_crime: bool = False) -> pd.Series:
         """Risk per segment for this hour and mode ("day", "dark", "heat"; default from `dark`).
-        Crash part ~1.0 = average block at that hour; lighting adds ~1.0 more after dark."""
+        Crash part ~1.0 = average block at that hour; lighting adds ~1.0 more after dark, and
+        reported crime ~0.5 more (or when the runner asks to avoid crime)."""
         mode = mode or ("dark" if dark else "day")
         w = MODES[mode]
         h = int(round(hour)) % 24
         r = w["crash"] * self.crash_index[h] + w["lighting"] * self.light_index
+        if getattr(self, "has_crime", False):
+            r = r + crime_weight(mode, avoid_crime) * self.crime_index[h]
         # Heat layer (stretch): no heat data loaded yet, so w["heat"] has nothing to multiply.
         bonus = w["park_bonus"] * (2 if prefer_parks else 1)
         r = r + bonus * self.carfree.astype(float)

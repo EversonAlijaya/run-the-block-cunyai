@@ -12,7 +12,9 @@
   const colors = () => COLORS[theme.isDark() ? "dark" : "light"];
   const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
-  const MODE_LAYERS = { day: ["crash"], night: ["crash", "lighting"], heat: ["crash", "heat"] };
+  // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
+  const MODE_LAYERS = { day: ["crash"], night: ["crash", "lighting", "crime"], heat: ["crash", "heat"] };
+  const MISSING = { heat: "No heat data yet", crime: "No crime data for this area" };
 
   const { map, layersControl, setHeatVisible } = window.RTB;
   const { planRoute } = window.RTB_PLAN;
@@ -146,16 +148,21 @@
     const details = {
       crash: (l) => `${l.count} injury ${l.count === 1 ? "crash" : "crashes"} on these streets`,
       lighting: (l) => `${l.count} streetlight ${l.count === 1 ? "complaint" : "complaints"}`,
+      crime: (l) => `${l.count} violent-crime ${l.count === 1 ? "report" : "reports"}`,
       heat: () => "",
     };
+    const counted = route.risk.counted || MODE_LAYERS[mode] || [];
     for (const row of $$(".bar-row")) {
       const key = row.dataset.layer;
       const layer = route.risk.layers[key];
-      const used = (MODE_LAYERS[mode] || []).includes(key);
+      const used = counted.includes(key);
       row.classList.toggle("unused", !used || !layer);
       row.querySelector(".fill").style.width = layer ? `${Math.round(layer.value * 100)}%` : "0";
-      let detail = layer ? details[key](layer) : "No heat data yet";
-      if (layer && !used) detail += ` · not counted in ${MODE_NAMES[mode] || mode}`;
+      let detail = layer ? details[key](layer) : MISSING[key] || "No data";
+      if (layer && !used) {
+        detail += key === "crime" ? " · counts if you tick Avoid reported violent crime"
+                                  : ` · not counted in ${MODE_NAMES[mode] || mode}`;
+      }
       row.querySelector(".bar-detail").textContent = detail;
     }
 

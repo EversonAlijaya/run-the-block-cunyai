@@ -9,7 +9,7 @@ import pandas as pd
 import pytest
 
 from rtb import ai
-from rtb.data import synthetic_city
+from rtb.data import CityData, synthetic_city
 from rtb.planner import plan, prepare
 from rtb.risk import RiskModel, holdout_report
 from rtb.router import StreetGraph, plan_loop
@@ -488,3 +488,54 @@ def test_start_names_are_whole_words_and_tidy():
     assert not any(re.search(rf"\b{re.escape(k)}\b", key) for k in ai.PLACES)
     assert ai.tidy_label("350 5TH AVENUE, New York, NY, USA") == "350 5th Avenue, New York, NY"
     assert ai.tidy_label("BMCC") == "BMCC"
+
+
+# ---------- reported violent crime: light, after dark, or when the runner asks ----------
+def test_crime_counts_only_after_dark_or_when_asked(model, city):
+    seg = city.segments.set_index("segment_id")
+    street2 = (seg["name"] == "Street 2").to_numpy()
+    assert model.has_crime and model.crime_index[23][street2].mean() > 2  # the crime street stands out
+    day = model.risk(23, mode="day")
+    assert np.allclose(day, model.risk(23, mode="day", avoid_crime=False))
+    day_asked = model.risk(23, mode="day", avoid_crime=True)
+    assert (day_asked[street2] > day[street2]).all()           # asking turns crime on in daytime
+    dark_lights_only = (model.crash_index[23] + model.light_index).clip(lower=0.05)
+    assert model.risk(23, mode="dark")[street2].mean() > dark_lights_only[street2].mean()
+
+
+def test_city_without_crime_data_still_plans(city):
+    no_crime = CityData(city.segments, city.crashes, city.lights, "test", city.tracks)
+    m = RiskModel().fit(no_crime)
+    assert not m.has_crime and (m.crime_reports == 0).all()
+    assert np.allclose(m.risk(22, mode="dark", avoid_crime=True),
+                       (m.crash_index[22] + m.light_index - 0.1 * m.carfree).clip(lower=0.05))
+
+
+def test_app_reports_the_crime_layer_and_what_counted(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setenv("RTB_SYNTHETIC", "1")
+    monkeypatch.setenv("LLM_PROVIDER", "none")
+    from rtb.api import app
+
+    base = {"text": None, "start": {"address": "BMCC"}, "distance_km": 2}
+    with TestClient(app) as client:
+        night = client.post("/plan?ai=false", json={**base, "mode": "night"}).json()
+        day = client.post("/plan?ai=false", json={**base, "mode": "day"}).json()
+        asked = client.post("/plan?ai=false", json={**base, "mode": "day",
+                                                     "preferences": {"avoid_crime": True}}).json()
+    crime = night["route"]["risk"]["layers"]["crime"]
+    assert 0 <= crime["value"] <= 1 and crime["count"] >= 0
+    assert night["route"]["risk"]["counted"] == ["crash", "lighting", "crime"]
+    assert day["route"]["risk"]["counted"] == ["crash"]
+    assert asked["route"]["risk"]["counted"] == ["crash", "crime"]
+    assert asked["request"]["preferences"]["avoid_crime"] is True
+    for plan in (night, day, asked):
+        text = plan["explanation"].lower()
+        assert "dangerous" not in text and "safe" not in text.replace("safer", "")
+
+
+def test_rules_hear_a_crime_worry():
+    assert ai._rules_parse("5k from BMCC tonight, avoid muggings")["avoid_crime"] is True
+    assert ai._rules_parse("3 miles avoiding sketchy areas")["avoid_crime"] is True
+    assert ai._rules_parse("5k loop avoid busy roads")["avoid_crime"] is False

@@ -13,7 +13,9 @@ plugin load from unpkg.
   - crash hotspots (orange): crashes where a pedestrian or cyclist was injured or killed,
     from `crashes` (~26,300 of ~164,600 rows, last 2 years);
   - dark streets (blue): 311 streetlight complaints, from `streetlight_complaints`
-    (~70,500 rows), shown in After dark mode.
+    (~70,500 rows), shown in After dark mode;
+  - violent-crime reports (plum): NYPD complaints from `crime_complaints`, off unless turned
+    on in the layers menu (they partly measure policing; see the Data limits box).
 - **Right:** the route risk score (0–100), a bar per layer (crashes, dark streets, heat),
   "Why this route", the comparison with the shortest loop, and the "Data limits" box.
 

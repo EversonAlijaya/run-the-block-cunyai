@@ -3,11 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <!-- Light by default; the "Dark mode" button on the map switches, and the choice is remembered. -->
+  <!-- Light or dark follows the device's setting until the "Dark mode" button on the map is
+       pressed; after that the choice is remembered (app.js). -->
   <meta name="theme-color" content="#141A1F">
   <script>
-    // Before the page paints, so a remembered dark mode doesn't flash light first.
-    try { if (localStorage.getItem("rtb-theme") === "dark") document.documentElement.dataset.theme = "dark"; } catch (_) {}
+    // Before the page paints, so dark mode doesn't flash light first.
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem("rtb-theme"); } catch (_) {}
+      var dark = saved === "dark" || (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      if (dark) document.documentElement.dataset.theme = "dark";
+    })();
   </script>
   <title>Run the Block</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"

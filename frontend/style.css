@@ -32,8 +32,9 @@
   color-scheme: light; /* native controls and scrollbars follow the theme too */
 }
 
-/* Dark mode is a choice: the "Dark mode" button on the map sets data-theme="dark" on <html>
-   (app.js) and the browser remembers it. Brand colours stay; surfaces, text and the map go dark. */
+/* Dark mode follows the device's setting until the "Dark mode" button on the map is pressed;
+   after that the runner's choice wins and the browser remembers it. Either way app.js sets
+   data-theme="dark" on <html>. Brand colours stay; surfaces, text and the map go dark. */
 :root[data-theme="dark"] {
   color-scheme: dark;
   --me: #5aa2ff;

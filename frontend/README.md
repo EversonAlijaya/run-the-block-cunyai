@@ -22,9 +22,11 @@ plugin load from unpkg.
 Colours (guide Step 27): header `#141A1F`, route `#0B7A55`, crashes `#E8590C`,
 night `#364FC7`, heat `#C92A2A`.
 
-**Light and dark mode.** Light is the default: OpenStreetMap's standard tiles in full colour.
-The **Dark mode** button on the map switches to dark and back, and the browser remembers the
-choice (`localStorage`, key `rtb-theme`). `app.js` sets `data-theme="dark"` on `<html>`; the
+**Light and dark mode.** The page follows each device's own light or dark setting
+(`prefers-color-scheme`) and switches live when that changes, until someone presses the
+**Dark mode** button on the map. From then on their choice wins and the browser remembers it
+(`localStorage`, key `rtb-theme`; clear the site's data to follow the device again). Light
+mode shows OpenStreetMap's standard tiles in full colour. `app.js` sets `data-theme="dark"` on `<html>`; the
 colours live in CSS variables at the top of `style.css`, and dark mode only overrides those.
 The map turns dark with a CSS filter on the same tiles, and the route lines switch colour in
 `ui.js`. (CARTO's "Voyager" tiles were tried first; they now need an API key.)

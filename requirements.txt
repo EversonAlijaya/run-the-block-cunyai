@@ -14,3 +14,4 @@ opentelemetry-api<1.46  # fastapi 0.165 breaks with 1.46 (get_logger signature c
 uvicorn
 httpx
 scikit-learn  # rtb/ml.py: the quarterly crash prediction model
+mcp>=2.3,<3  # rtb/mcp_server.py: the ChatGPT / Claude / Gemini connector at /mcp

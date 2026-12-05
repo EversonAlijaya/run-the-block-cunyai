@@ -11,6 +11,9 @@ Values in the query override what the text says. The answer is the same JSON as 
 (see docs/routing-and-ai.md). The route is in route.coords ([lat, lon] pairs, ready for
 L.polyline) and route.geojson (one feature per block with a risk value, for L.geoJSON).
 
+The MCP connector (rtb/mcp_server.py) is mounted at /mcp: add
+https://<this host>/mcp to ChatGPT, Claude or Gemini to plan routes from a chat (docs/mcp.md).
+
 Security: the API only reads data and never returns keys. Each /plan call can use two AI
 calls, so before putting it on the internet set RTB_ALLOWED_ORIGINS to the site's address
 instead of the default "*" (any site), so other sites can't spend your AI credits.
@@ -31,6 +34,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from fastapi.middleware.cors import CORSMiddleware
 
+from rtb.mcp_server import MountedMCP
 from rtb.planner import plan, plan_for_app, prepare
 from rtb.sun import NYC_TZ
 
@@ -47,9 +51,11 @@ async def lifespan(_app: FastAPI):
         if os.getenv("RTB_WARM_UP", "1") != "0":  # load common starts in the background
             from rtb.planner import warm_up
             threading.Thread(target=warm_up, daemon=True, name="warm-up").start()
-    yield
+    async with mcp_app.running():  # the /mcp connector's sessions live as long as the API
+        yield
 
 
+mcp_app = MountedMCP()
 app = FastAPI(title="Run the Block route API", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
@@ -79,7 +85,7 @@ def health() -> dict:
             "openai_model": (os.getenv("OPENAI_MODEL", ai.OPENAI_DEFAULT_MODEL)
                              if os.getenv("OPENAI_API_KEY") else None),
             "ai_resting": sorted(p for p, t in ai._down_until.items() if t > time.monotonic()),
-            "areas_loaded": len(_areas)}
+            "areas_loaded": len(_areas), "mcp": "/mcp"}
 
 
 @app.get("/plan")
@@ -144,3 +150,8 @@ def plan_route_for_app(body: PlanIn, ai: bool = Query(True, description="false =
                                           "a minute."}, status_code=503)
         return JSONResponse({"error": "The route planner hit a problem. Try again, or pick "
                                       "another start point."}, status_code=500)
+
+
+# ---------- /mcp: the MCP connector (rtb/mcp_server.py) ----------
+# Mounted last at "/" so every route above matches first; the MCP app answers only /mcp.
+app.mount("/", mcp_app)

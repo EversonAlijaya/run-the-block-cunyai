@@ -62,6 +62,13 @@ API") and gets that exact shape back: `request`, `route`, `shortest`, `compariso
 debugging shape above. Before putting the API online, set `RTB_ALLOWED_ORIGINS` to the site's
 address.
 
+## For chatbots (MCP connector)
+
+The API also serves an MCP connector at `/mcp` (`rtb/mcp_server.py`): add
+`https://route-api-production-7862de6f.up.railway.app/mcp` to ChatGPT, Claude or Gemini and ask
+for a route in a chat. Two read-only tools, `plan_running_loop` and `crash_hotspots_near`, on
+the same planner, with no AI calls on our side. Setup per chatbot: `docs/mcp.md`.
+
 ## How it works (for the slides)
 
 - **Risk per block, per hour:** severity-weighted crashes per 100 m (a crash that hurt a

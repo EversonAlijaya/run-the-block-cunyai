@@ -586,6 +586,91 @@ textarea:focus, input:focus, button:focus-visible {
   cursor: pointer;
 }
 .map-btn:hover { filter: brightness(0.97); }
+
+/* ---------- SOS (sos.js) ----------
+   A small red circle, always in view: bottom right of the map on a wide screen, in the top
+   bar on a phone (set in "Phones", below). */
+#sos {
+  position: absolute;
+  z-index: 1000;
+  right: 10px;
+  bottom: 30px;                 /* clear of the map's credit line */
+  width: 48px; min-height: 48px; padding: 0;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #C92A2A;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+}
+/* The sheet that asks before any call. Above everything, the phone's sheets included. */
+#sos-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.55);
+}
+#sos-overlay[hidden] { display: none; }
+#sos-sheet {
+  width: 100%;
+  max-width: 380px;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.5);
+  text-align: center;
+}
+#sos-title { margin: 0 0 4px; font-size: 24px; }
+#sos-hint { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+#sos-call, #sos-cancel, #sos-locate {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  border-radius: 14px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+#sos-call {
+  min-height: 64px;
+  background: #C92A2A;
+  color: #fff;
+  font-size: 22px;
+  text-decoration: none;
+}
+#sos-cancel {
+  min-height: 52px;
+  margin-top: 10px;
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--ink);
+  font-size: 17px;
+}
+#sos-where { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+#sos-where p { margin: 0; }
+.sos-label { color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.4px; }
+#sos-coords { margin-top: 6px; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; user-select: all; }
+#sos-street { margin-top: 4px; font-size: 16px; font-weight: 600; }
+#sos-note { margin-top: 6px; color: var(--muted); font-size: 14px; }
+#sos-coords:empty, #sos-street:empty, #sos-note:empty { display: none; }
+#sos-locate {
+  min-height: 46px;
+  margin-top: 10px;
+  border: 1px solid var(--field-border);
+  background: var(--field-bg);
+  color: var(--route-text);
+  font-size: 15px;
+}
+#sos-locate[hidden] { display: none; }
 #follow[data-state="following"] { background: var(--me); border-color: var(--me); color: #fff; }
 #follow[data-state="paused"] { border-color: var(--me); color: var(--me); }
 #follow-status {
@@ -777,6 +862,26 @@ textarea:focus, input:focus, button:focus-visible {
   .map-tools > * { position: absolute; z-index: 1000; }
   /* The moon/sun circle under the layers button, beside the time slider card. */
   #theme-toggle { top: 64px; right: 10px; }
+  /* SOS sits in the top bar, the one place no sheet ever covers. The circle is 36px to fit
+     the bar; the ::after makes the part that takes a tap 48px. */
+  #sos {
+    position: fixed;
+    z-index: 1200;
+    top: calc(max(8px, env(safe-area-inset-top, 0px)) - 4px);
+    right: max(10px, env(safe-area-inset-right, 0px));
+    bottom: auto;
+    width: 36px; min-height: 36px;
+    font-size: 11px;
+    box-shadow: none;
+  }
+  #sos::after { content: ""; position: absolute; inset: -6px; }
+  /* The SOS sheet comes up from the bottom, like the others. */
+  #sos-overlay { align-items: flex-end; padding: 0; }
+  #sos-sheet {
+    max-width: none;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
   #follow {
     right: 12px;
     bottom: 30px;                              /* clear of the map's credit line */

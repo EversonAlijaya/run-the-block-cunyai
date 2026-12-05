@@ -65,14 +65,41 @@ const map = L.map("map", { preferCanvas: true }).setView(
     ? [startLat, startLng] : NYC_CENTER,
   Number.isFinite(startZoom) && startZoom >= 10 && startZoom <= 19 ? startZoom : 11);
 
-// OpenStreetMap's own tiles: free for light use like this, no key needed.
+// OpenStreetMap's own standard tiles, in full colour: a colourful light street map, free for
+// light use like this, no key needed. (CARTO's "Voyager" style now needs an API key.)
 L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
   maxZoom: 19,
-  className: "basemap", // shown in grayscale (style.css) so the heat colours stand out
+  className: "basemap", // dark mode turns these tiles grey and dark with a filter (style.css)
   attribution:
     '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · ' +
     'Data: <a href="https://opendata.cityofnewyork.us/">NYC Open Data</a>',
 }).addTo(map);
+
+// ---------- Light and dark mode ----------
+// Light is the default. The "Dark mode" button on the map switches, and the browser remembers
+// the choice (localStorage). The colours themselves are in style.css, under data-theme="dark".
+const THEME_KEY = "rtb-theme";
+const themeListeners = [];
+const theme = {
+  isDark: () => document.documentElement.dataset.theme === "dark",
+  onChange: (listener) => { themeListeners.push(listener); },
+  set(dark) {
+    if (dark) document.documentElement.dataset.theme = "dark";
+    else delete document.documentElement.dataset.theme;
+    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) { /* private mode */ }
+    showTheme();
+    themeListeners.forEach((listener) => listener(dark));
+  },
+};
+function showTheme() {
+  const dark = theme.isDark();
+  const button = document.getElementById("theme-toggle");
+  button.textContent = dark ? "Light mode" : "Dark mode";
+  button.setAttribute("aria-pressed", String(dark));
+  document.querySelector('meta[name="theme-color"]').content = dark ? "#0b0f12" : "#141A1F";
+}
+document.getElementById("theme-toggle").addEventListener("click", () => theme.set(!theme.isDark()));
+showTheme();
 
 const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
 
@@ -329,6 +356,6 @@ function main() {
 }
 
 // Shared with plan.js and ui.js.
-window.RTB = { map, layersControl, setHeatVisible, readConfig };
+window.RTB = { map, layersControl, setHeatVisible, readConfig, theme };
 
 main();

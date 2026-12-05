@@ -171,7 +171,10 @@ def train_and_evaluate(panel: Panel, test_quarters: int = 2) -> dict:
     best_flags = _flag_top(probs[best], budget)
     for b, idx in test.groupby("borough").indices.items():
         by_borough[b] = {"blocks": len(idx), "yes_rate": float(y_test[idx].mean()),
-                         **_scores(y_test[idx], best_flags[idx], None)}
+                         **_scores(y_test[idx], best_flags[idx], None),
+                         # the simple rule's recall here: tells a data gap (both low) from a
+                         # model gap (only the model low)
+                         "rule_recall": _scores(y_test[idx], baseline_flags[idx], None)["recall"]}
     q0, q1 = panel.quarters[int(test["quarter"].min())][0], panel.quarters[int(last)][1]
     return {"train_rows": len(train), "test_rows": len(test),
             "test_period": f"{q0.date()} to {(q1 - pd.Timedelta(days=1)).date()}",
@@ -225,17 +228,21 @@ def report_markdown(report: dict) -> str:
         "",
         "## Fairness check: errors by borough",
         "",
-        "| Borough | Blocks tested | Yes rate | Recall | Precision | False alarm rate |",
-        "|---|---|---|---|---|---|",
+        "| Borough | Blocks tested | Yes rate | Recall | Simple rule's recall | Precision | False alarm rate |",
+        "|---|---|---|---|---|---|---|",
     ]
     for b, s in sorted(report["by_borough"].items()):
-        lines.append(f"| {b} | {s['blocks']:,} | {s['yes_rate']:.1%} | {s['recall']:.1%} | "
+        rule = f"{s['rule_recall']:.1%}" if "rule_recall" in s else "n/a"
+        lines.append(f"| {b} | {s['blocks']:,} | {s['yes_rate']:.1%} | {s['recall']:.1%} | {rule} | "
                      f"{s['precision']:.1%} | {s['false_alarm_rate']:.1%} |")
     lines += [
         "",
         "If recall is much lower in one borough, the model misses more danger there, often "
         "because fewer crashes get reported or matched. Say that out loud; it is exactly what the "
-        "Ethics & Equity criterion asks about. With only one borough loaded there is nothing to "
-        "compare yet.",
+        "Ethics & Equity criterion asks about. If the simple rule is just as low there, the gap "
+        "comes from the data (fewer crashes per block, so less history to learn from), not from "
+        "the model."
+        + (" With only one borough loaded there is nothing to compare yet."
+           if len(report["by_borough"]) < 2 else ""),
     ]
     return "\n".join(lines)

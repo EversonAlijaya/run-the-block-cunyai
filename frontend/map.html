@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Light or dark follows the device's setting until the "Dark mode" button on the map is
+       pressed; after that the choice is remembered (app.js). -->
+  <meta name="theme-color" content="#141A1F">
+  <script>
+    // Before the page paints, so dark mode doesn't flash light first.
+    (function () {
+      var saved = null;
+      try { saved = localStorage.getItem("rtb-theme"); } catch (_) {}
+      var dark = saved === "dark" || (saved !== "light" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      if (dark) document.documentElement.dataset.theme = "dark";
+    })();
+  </script>
+  <title>Run the Block</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+        integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H"
+        crossorigin="anonymous">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header id="topbar">
+    <!-- The logo and name go back to the front page (index.html). -->
+    <a class="brand" href="./" title="Run the Block: about" style="color: inherit; text-decoration: none">
+      <span class="logo" aria-hidden="true"></span>
+      <div>
+        <h1>Run the Block</h1>
+        <p class="tagline">Running loops with fewer reported crashes, anywhere in NYC</p>
+      </div>
+    </a>
+  </header>
+
+  <main id="layout">
+    <!-- Left: what the runner wants -->
+    <form id="planner" class="panel" autocomplete="off">
+      <div class="sheet-head">
+        <span class="sheet-title">Plan your run</span>
+        <button type="button" class="sheet-close" data-sheet-close>Close</button>
+      </div>
+      <section>
+        <label for="ask" class="section-title">Ask in plain English</label>
+        <textarea id="ask" rows="3"
+                  placeholder="e.g. A 5K loop from Washington Square Park tonight, through parks if possible"></textarea>
+        <p class="hint">Your words win over the form below.</p>
+      </section>
+
+      <section>
+        <label for="start" class="section-title">Start address</label>
+        <div class="start-row">
+          <!-- Suggestions while typing (suggest.js). -->
+          <div class="start-field">
+            <input id="start" type="text" value="BMCC (199 Chambers St)" placeholder="Any NYC address or place"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="start-suggestions">
+            <ul id="start-suggestions" class="suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
+          </div>
+          <button type="button" id="use-location" class="field-btn">Use my location</button>
+        </div>
+        <p id="start-note" class="field-note" role="status" hidden></p>
+        <!-- A loop by default; "Select an end point" swaps in an end address (ui.js, "Loop or A to B"). -->
+        <button type="button" id="end-toggle" class="field-btn wide-btn">Select an end point</button>
+      </section>
+
+      <section id="end-section" hidden>
+        <label for="end" class="section-title">End address</label>
+        <div class="start-row">
+          <div class="start-field">
+            <input id="end" type="text" placeholder="Where the run finishes"
+                   role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="end-suggestions">
+            <ul id="end-suggestions" class="suggestions" role="listbox" aria-label="Suggested places" hidden></ul>
+          </div>
+          <button type="button" id="loop-btn" class="field-btn">Loop</button>
+        </div>
+      </section>
+
+      <section id="distance-section">
+        <span class="section-title" id="distance-label">Distance</span>
+        <div id="distances" class="segmented" role="radiogroup" aria-labelledby="distance-label">
+          <button type="button" data-km="3" role="radio" aria-checked="false">3K</button>
+          <button type="button" data-km="5" role="radio" aria-checked="true">5K</button>
+          <button type="button" data-km="10" role="radio" aria-checked="false">10K</button>
+          <button type="button" data-km="other" role="radio" aria-checked="false">Other</button>
+        </div>
+        <div id="other-distance" hidden>
+          <input id="other-km" type="number" min="1" max="13" step="0.5" value="8" aria-label="Distance in km">
+          <span>km (1 to 13)</span>
+        </div>
+      </section>
+
+      <!-- Phones only (style.css): the map's time slider is behind this sheet there. -->
+      <section id="form-time">
+        <label for="form-hour" class="section-title">Run at <strong id="form-hour-value">–</strong></label>
+        <input type="range" id="form-hour" min="0" max="23" step="1" value="12">
+      </section>
+
+      <section>
+        <span class="section-title">Preferences</span>
+        <label class="check"><input type="checkbox" name="avoid_busy_roads"> Avoid busy roads</label>
+        <label class="check"><input type="checkbox" name="prefer_parks"> Prefer parks and greenways</label>
+      </section>
+
+      <button id="find" type="submit">Find my route</button>
+      <p id="plan-message" class="note" hidden></p>
+    </form>
+
+    <!-- Middle: the map, with the planner's warnings under it -->
+    <div id="map-col">
+      <div id="map-wrap">
+        <div id="map"></div>
+        <div id="time-card" class="map-card">
+          <label for="hour" class="time-label">Run at <strong id="hour-value">–</strong></label>
+          <input type="range" id="hour" min="0" max="23" step="1" value="12" aria-describedby="hour-insight">
+          <p id="hour-insight">Drag to plan the same route for another hour.</p>
+        </div>
+        <div id="map-loading" role="status" hidden>
+          <span class="spinner" aria-hidden="true"></span>Finding your route…
+        </div>
+        <div id="map-legend" class="map-card">
+          <button type="button" id="legend-toggle" class="legend-toggle" aria-expanded="false">Legend</button>
+          <div class="legend-row"><span class="line route"></span>Your route</div>
+          <div class="legend-row"><span class="line shortest"></span>Shortest route</div>
+          <div class="legend-row" id="status-crashes"><span class="swatch crashes"></span><span class="legend-text">Injury crashes: <span class="value">waiting…</span></span></div>
+          <div class="legend-row" id="status-lights"><span class="swatch lights"></span><span class="legend-text">Streetlight complaints: <span class="value">waiting…</span></span></div>
+          <div class="legend-row" id="status-crime"><span class="swatch crime"></span><span class="legend-text">Violent-crime reports: <span class="value">waiting…</span></span></div>
+          <p id="message" hidden></p>
+        </div>
+        <div class="map-tools">
+          <button type="button" id="theme-toggle" class="map-btn" aria-pressed="false">Dark mode</button>
+          <button type="button" id="follow" class="map-btn" data-state="off" aria-pressed="false">Follow me</button>
+          <p id="follow-status" role="status" hidden></p>
+        </div>
+      </div>
+      <ul id="map-warnings" hidden></ul>
+    </div>
+
+    <!-- Right: why this route -->
+    <aside id="results" class="panel">
+      <div class="sheet-head">
+        <span class="sheet-title">Route details</span>
+        <button type="button" class="sheet-close" data-sheet-close>Close</button>
+      </div>
+      <div id="empty-state">
+        <p class="section-title">Your route</p>
+        <p class="muted">Type a request, or pick a start and a distance, then press <strong>Find my route</strong>.</p>
+      </div>
+
+      <div id="route-results" hidden>
+        <!-- Take the route to Strava, Garmin, Komoot or a watch (gpx.js). -->
+        <section id="export-run" hidden>
+          <div class="export-row">
+            <button type="button" id="gpx-download" class="export-btn">Download GPX</button>
+            <button type="button" id="gpx-share" class="export-btn" hidden>Send to an app</button>
+          </div>
+          <details class="export-help">
+            <summary>Run it with Strava, Runna, Garmin or your watch</summary>
+            <ul>
+              <li><strong>Strava:</strong> on strava.com, import the file into your routes.</li>
+              <li><strong>Runna:</strong> save it as a public route in Strava, then add it to a
+                workout with <em>Add Route</em> (Runna Labs, Apple Watch).</li>
+              <li><strong>Garmin Connect, Komoot, Suunto:</strong> import the file as a course or
+                route, then send it to your watch.</li>
+            </ul>
+          </details>
+        </section>
+
+        <section id="score-card">
+          <p class="section-title">Route risk score</p>
+          <div class="score-line">
+            <span id="score" class="score">–</span><span class="score-max">/ 100</span>
+          </div>
+          <p class="muted small">Lower means fewer reported problems than other streets nearby.</p>
+          <p id="route-facts" class="facts"></p>
+        </section>
+
+        <section id="route-options" hidden>
+          <p class="section-title">Routes to choose from</p>
+          <p class="muted small">Each one runs mostly on different streets. Tap one, or its faded
+            line on the map, to use it.</p>
+          <div id="route-option-list"></div>
+        </section>
+
+        <section>
+          <p class="section-title">By layer</p>
+          <div class="bar-row" data-layer="crash">
+            <div class="bar-label"><span>Crashes</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <div class="bar-row" data-layer="lighting">
+            <div class="bar-label"><span>Dark streets</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <div class="bar-row" data-layer="crime">
+            <div class="bar-label"><span>Reported crime</span><span class="bar-detail"></span></div>
+            <div class="bar"><span class="fill"></span></div>
+          </div>
+          <p class="muted small">0 = fewest reported problems per meter among nearby streets, 100 = most.</p>
+        </section>
+
+        <section id="weighting">
+          <p class="section-title">How this route is weighted</p>
+          <ul id="weights"></ul>
+          <p id="weights-formula" class="muted small"></p>
+          <details id="crime-weights" hidden>
+            <summary>How reported crime counts</summary>
+            <table id="crime-severity">
+              <thead><tr><th>Reported crime</th><th>Counts as</th></tr></thead>
+              <tbody></tbody>
+            </table>
+            <ul class="small">
+              <li>Counted per 100 m of street, so long blocks aren't penalized for being long.</li>
+              <li>Blocks with only a few reports are pulled toward the area average, so one report
+                doesn't make a block look dangerous.</li>
+              <li>Counted by hour: reports near the time of your run matter most.</li>
+              <li>Crime counts less than crashes, and more after dark than in daytime: there are
+                as many reports per hour in daylight, but fewer people around at night.</li>
+            </ul>
+          </details>
+        </section>
+
+        <section class="box">
+          <p class="section-title">Why this route</p>
+          <p id="why"></p>
+        </section>
+
+        <section>
+          <p class="section-title">Compared with the shortest route</p>
+          <table id="comparison">
+            <thead><tr><th></th><th>This route</th><th>Shortest</th></tr></thead>
+            <tbody>
+              <tr data-row="length"><th>Distance</th><td></td><td></td></tr>
+              <tr data-row="minutes"><th>Time at 6 min/km</th><td></td><td></td></tr>
+              <tr data-row="crashes"><th>Injury crashes passed</th><td></td><td></td></tr>
+              <tr data-row="crime"><th>Violent-crime reports passed</th><td></td><td></td></tr>
+              <tr data-row="crime-rate"><th>Violent-crime reports per km</th><td></td><td></td></tr>
+              <tr data-row="score"><th>Risk score</th><td></td><td></td></tr>
+            </tbody>
+          </table>
+          <p id="comparison-line" class="facts"></p>
+        </section>
+      </div>
+
+      <section class="box limits">
+        <p class="section-title">Data limits</p>
+        <ul>
+          <li><strong>Crashes are police-reported.</strong> Crashes nobody reported to the police are missing.</li>
+          <li><strong>311 depends on who reports.</strong> Some blocks complain about broken streetlights more than others, so few complaints doesn't always mean good lighting.</li>
+          <li><strong>Crime reports reflect policing.</strong> NYPD complaints are higher where police patrol more, so they partly measure policing, not only danger. So they count less than crashes (a quarter as much in daytime, half after dark), and the map shows them only if you turn them on.</li>
+          <li><strong>No foot-traffic data.</strong> A busy street can show more crashes just because more people are on it.</li>
+          <li><strong>Fewer reported crashes, not guaranteed safety.</strong> Routes avoid streets with more reported problems. No route is guaranteed safe.</li>
+        </ul>
+      </section>
+    </aside>
+  </main>
+
+  <!-- Phones only (style.css): the route in one line, and the buttons that open the sheets. -->
+  <div id="sheet-bar">
+    <p id="bar-summary" role="status"></p>
+    <div class="bar-actions">
+      <button type="button" id="bar-details" class="bar-btn" hidden>Details</button>
+      <button type="button" id="bar-plan" class="bar-btn primary">Plan a route</button>
+    </div>
+  </div>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+          integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH"
+          crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/leaflet.heat@0.2.0/dist/leaflet-heat.js"
+          integrity="sha384-mFKkGiGvT5vo1fEyGCD3hshDdKmW3wzXW/x+fWriYJArD0R3gawT6lMvLboM22c0"
+          crossorigin="anonymous"></script>
+  <!-- config.js holds the Supabase URL and key, and optionally the /plan URL. Git-ignored: copy config.example.js. -->
+  <script src="darkmap.js"></script>
+  <script src="config.js" onerror="window.RTB_CONFIG_MISSING = true"></script>
+  <script src="app.js"></script>
+  <script src="plan.js"></script>
+  <script src="mobile.js"></script>
+  <script src="ui.js"></script>
+  <script src="follow.js"></script>
+  <script src="suggest.js"></script>
+  <script src="gpx.js"></script>
+  <script src="sos.js"></script>
+</body>
+</html>

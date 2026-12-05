@@ -10,7 +10,7 @@
 // never makes the browser ask for anything.
 //
 // Everything here is self-contained: this file adds its own button and sheet to the page
-// (styles in style.css, "SOS"), so index.html only needs the script tag.
+// (styles in style.css, "SOS"), so map.html only needs the script tag.
 
 (() => { // own scope
   const mapWrap = document.getElementById("map-wrap");

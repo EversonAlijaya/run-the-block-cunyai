@@ -86,7 +86,7 @@ function heatStyleFor(zoom, maxAtCityZoom) {
 }
 
 // ---------- Map ----------
-// Optional starting view from the URL, e.g. index.html?lat=40.718&lng=-74.012&z=15
+// Optional starting view from the URL, e.g. map.html?lat=40.718&lng=-74.012&z=15
 const urlParams = new URLSearchParams(window.location.search);
 const startLat = Number(urlParams.get("lat")), startLng = Number(urlParams.get("lng"));
 const startZoom = Number(urlParams.get("z"));

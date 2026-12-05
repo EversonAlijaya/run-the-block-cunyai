@@ -10,7 +10,8 @@ track, theme CUNY Health & Public Good.
 
 ## Try it
 
-- **Map:** https://map-production-fa049268.up.railway.app
+- **Front page:** https://map-production-fa049268.up.railway.app
+- **Map:** https://map-production-fa049268.up.railway.app/map.html
 - **In ChatGPT, Claude or Gemini:** add the connector
   `https://route-api-production-7862de6f.up.railway.app/mcp` and ask "Plan a 5 km loop from
   Washington Square Park tonight" ([setup](docs/mcp.md))

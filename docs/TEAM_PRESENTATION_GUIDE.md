@@ -1,0 +1,56 @@
+# Run the Block — Project Overview & Presentation Guide
+
+**Event:** 2nd CUNY AI Innovation Challenge (Fall 2026)  
+**Track & Theme:** AI Data Science Track — CUNY Health & Public Good  
+**Team (BMCC — CUNY):** Mamadou Bah • Everson Alijaya • Behruz Tolibov • Luigui Sanchez  
+**Repository:** [EversonAlijaya/run-the-block-cunyai](https://github.com/EversonAlijaya/run-the-block-cunyai)
+
+---
+
+## 1. Problem Statement & Key Data Findings
+
+Standard mapping and fitness apps optimize purely for shortest distance—treating a street at 7:00 AM the same as 9:00 PM. Across **164,633 NYPD motor vehicle crashes** and **70,520 NYC 311 streetlight complaints** (plus **NYPD outdoor violent crime complaints**):
+
+* **Evening & Rush-Hour Surge:** Pedestrian and cyclist crashes peak at **5:00 PM**, and fatalities peak at **6:00 PM**.
+* **2.3x Higher Fatality Rate After Dark:** Pedestrian and cyclist crashes occurring after real sunset result in **13.8 deaths per 1,000 crashes**, compared to **6.0 deaths per 1,000 crashes** during daylight.
+* **Fragmented Civic Data:** Raw city portals contain `(0, 0)` coordinates, missing borough labels, and **3,205 placeholder `00:00` timestamps** that require spatial cleaning and temporal redistribution before modeling.
+
+---
+
+## 2. How Run the Block Works
+
+1. **Spatial Data Warehouse (Supabase + PostGIS):**
+   * Integrates NYPD motor vehicle crashes, 311 *"Street Light Condition"* complaints, NYPD outdoor violent crime complaints, NYC Parks running tracks, and OpenStreetMap street segments (currently **Manhattan and Brooklyn**).
+   * Custom OSMnx walking filters preserve named avenues (`sidewalk=separate`) alongside sidewalks and crosswalks so park paths and greenways remain connected.
+   * Nearest-street spatial joins match **98% of Manhattan crashes** to roadway segments (median distance **0.9 m**).
+
+2. **Empirical Bayes Hourly Risk Scoring:**
+   * Estimates block-level crash risk per 100 m for every hour of the day (`1.0` = NYC average), pulling low-data street segments toward the citywide mean so isolated single incidents do not distort routes.
+   * **Holdout Validation:** Tested on a 3-month unseen holdout window, catching **58%** of blocks that later experienced an injury crash vs. **52%** for a simple baseline rule.
+
+3. **After-Dark Mode & Reported Violent Crime Layer:**
+   * Uses each day's real sunset calculation combined with 311 streetlight outage complaints to penalize poorly lit corridors after dark.
+   * Incorporates NYPD outdoor public violent crime complaints lightly and transparently into both routing weights and map toggles.
+
+4. **Plain-English AI & Side-by-Side Comparison (`/plan` API):**
+   * **Gemini (`gemini-3.8-flash`)** parses natural-language prompts (e.g., *"3-mile loop from BMCC tonight, avoid busy roads"*) into structured route parameters (with Claude and rule-based fallbacks) and explains route trade-offs using only computed metrics.
+   * Returns both the **lower-crash-risk loop** and the **plain shortest loop** in ~1 second on an interactive **Leaflet.js** map.
+
+---
+
+## 3. Data Limitations & Responsible AI Practices
+
+* **Honest Terminology ("Lower Crash Risk", Never "Safe"):** Historical crash records, 311 reports, and reported crime data reflect where incidents and reporting occur—not complete real-time safety. Routes are always communicated as **lower crash risk** alongside exact distance trade-offs.
+* **Privacy & Bias Awareness:** No suspect or victim demographic data is stored in `crime_complaints`, and reported crime weights are kept intentionally light and visible on the map because reported complaints partly reflect neighborhood policing density.
+* **Schema Governance:** Shared database loaders enforce table-ownership markers (`Loaded by scripts/<loader>.py`) and Row-Level Security (RLS) so parallel team workflows never overwrite one another.
+
+---
+
+## 4. Team Architecture & Responsibilities
+
+| Area | Primary Directory | Focus |
+| :--- | :--- | :--- |
+| **Database & Spatial Ingestion** | `scripts/`, `sql/` | Supabase PostGIS schema, OSMnx street network, spatial joins, RLS & table guards |
+| **Risk Model, Router & AI Layer** | `rtb/`, `routing/`, `ai/`, `tests/` | Empirical Bayes scoring, NetworkX loop routing, `/plan` FastAPI endpoint, Gemini parser & MCP server |
+| **Interactive Map Frontend** | `frontend/` | Leaflet.js map UI, crash/streetlight/crime heatmap toggles, side-by-side route rendering |
+| **Documentation & Presentation** | `docs/`, Pitch Deck | Problem framing, validation metrics, ethics/limitations, pitch narrative |

@@ -332,7 +332,8 @@ def parse_request(text: str, now: datetime | None = None, use_llm: bool = True,
 # ---------- 2. Route facts -> plain-English explanation (guide Step 23) ----------
 EXPLAIN_SYSTEM = """You explain a running route chosen by a route planner that avoids streets
 with many reported crashes. You get facts as JSON. Write 2 or 3 short sentences for the runner,
-in the same language as their request (English if there is no request). Use only the facts
+in the same language as their request (English if there is no request): a request in Spanish
+gets a Spanish answer, even though the facts are in English. Use only the facts
 given: never add numbers, streets or causes that are not in the facts. Say "fewer reported
 crashes", never that a route is "safe" or "guaranteed". Mention it is dark if dark is true.
 If crime_counted is true you may say the loop passes fewer police reports of violent crime;

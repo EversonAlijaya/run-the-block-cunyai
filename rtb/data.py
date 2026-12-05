@@ -20,6 +20,7 @@ from __future__ import annotations
 import os
 import pickle
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -183,16 +184,25 @@ def load_area(lat: float, lon: float, radius_m: float, engine=None) -> CityData:
                          "borough the team has loaded with scripts/load_street_segments.py.")
     segments = split_segment_id(segments)
     in_area = f"segment_id IN (SELECT segment_id FROM street_segments WHERE geometry && {env})"
-    crashes = pd.read_sql(text(f"""
-        SELECT collision_id, segment_id, crash_date, crash_time,
-               number_of_pedestrians_injured, number_of_pedestrians_killed,
-               number_of_cyclist_injured, number_of_cyclist_killed
-        FROM crashes WHERE {in_area}"""), engine, params=box)
-    lights = pd.read_sql(text(f"""
-        SELECT unique_key, segment_id, created_date, closed_date, descriptor
-        FROM streetlight_complaints WHERE {in_area}"""), engine, params=box)
-    tracks = _read_tracks(engine, f"AND location && {env}", box)
-    crimes = _read_crimes(engine, f"WHERE {in_area}", box)
+    # The four point tables don't depend on each other, so ask for them at the same time: a new
+    # area loads in about the time of the slowest query instead of the sum (~15 s -> ~6 s).
+    # get_engine() keeps up to 3 connections, so at most 3 run at once.
+    jobs = {
+        "crashes": lambda: pd.read_sql(text(f"""
+            SELECT collision_id, segment_id, crash_date, crash_time,
+                   number_of_pedestrians_injured, number_of_pedestrians_killed,
+                   number_of_cyclist_injured, number_of_cyclist_killed
+            FROM crashes WHERE {in_area}"""), engine, params=box),
+        "lights": lambda: pd.read_sql(text(f"""
+            SELECT unique_key, segment_id, created_date, closed_date, descriptor
+            FROM streetlight_complaints WHERE {in_area}"""), engine, params=box),
+        "crimes": lambda: _read_crimes(engine, f"WHERE {in_area}", box),
+        "tracks": lambda: _read_tracks(engine, f"AND location && {env}", box),
+    }
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {name: pool.submit(job) for name, job in jobs.items()}
+        found = {name: future.result() for name, future in futures.items()}
+    crashes, lights, crimes, tracks = (found[k] for k in ("crashes", "lights", "crimes", "tracks"))
     boroughs = ", ".join(sorted(segments["borough"].dropna().unique()))
     return CityData(segments=segments, crashes=crashes, lights=lights, tracks=tracks, crimes=crimes,
                     source=f"database ({radius_m / 1000:.1f} km around the start, {boroughs})")

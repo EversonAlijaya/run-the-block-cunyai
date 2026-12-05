@@ -133,3 +133,13 @@ def test_mounted_at_mcp_on_the_route_api(monkeypatch):
 ])
 def test_geocoder_answer_must_be_the_place_typed(typed, label, same):
     assert ai.label_matches(typed, label) is same
+
+
+def test_street_names_are_readable():
+    from rtb.planner import readable_streets
+    names = ["Schwartz Plaza / Washington Square East; Washington Square East",
+             "Washington Square South", "path", "Schwartz Plaza", None, "unnamed street",
+             "Wooster Street"]
+    assert readable_streets(names, 6) == ["Schwartz Plaza", "Washington Square East",
+                                          "Washington Square South", "Wooster Street"]
+    assert readable_streets(names, 2) == ["Schwartz Plaza", "Washington Square East"]

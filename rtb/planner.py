@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import pickle
+import re
 import threading
 from collections import OrderedDict
 from datetime import datetime
@@ -140,6 +141,21 @@ def _tracks_near(route: Route, tracks, within_m: float = TRACK_NEAR_M) -> list[s
     return sorted(set(names))
 
 
+def readable_streets(names, limit: int) -> list[str]:
+    """Street names a person can read, each once, in order. OpenStreetMap joins a block's
+    several names with ";" and "/" ("Schwartz Plaza / Washington Square East; Washington
+    Square East"), so split those, and drop paths and unnamed blocks."""
+    out: list[str] = []
+    for name in names:
+        if not isinstance(name, str):
+            continue
+        for part in re.split(r"\s*[;/]\s*", name):
+            part = part.strip()
+            if part and part.lower() not in ("path", "unnamed street") and part not in out:
+                out.append(part)
+    return out[:limit]
+
+
 def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, when: datetime,
                   mode: str, hour: float) -> dict:
     """Step 19: only real facts about the route, for the app panel and the AI explanation."""
@@ -151,8 +167,9 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
         name = names.get(sid)
         if sid not in safe_ids and r >= HIGH_RISK and isinstance(name, str):
             avoided[name] = max(avoided.get(name, 0), r)
-    avoided_names = [n for n, _ in sorted(avoided.items(), key=lambda kv: -kv[1])
-                     if n not in set(route.streets)][:3]
+    on_route = set(readable_streets(route.streets, len(route.streets) * 3))
+    avoided_names = [n for n in readable_streets(
+        [n for n, _ in sorted(avoided.items(), key=lambda kv: -kv[1])], 50) if n not in on_route][:3]
     lengths = model.segments["length_m"]
     park_m = sum(lengths.get(sid, 0) for sid in route.segment_ids if model.carfree.get(sid, False))
     reduction = max(0.0, 1 - route.mean_risk / plain.mean_risk) if plain.mean_risk else 0.0
@@ -169,7 +186,7 @@ def route_summary(route: Route, plain: Route, ctx: dict, *, start_name: str, whe
         "route_km": round(km, 1),
         "route_miles": round(route.miles, 1),
         "minutes_at_6_min_per_km": round(km * RUN_MIN_PER_KM),
-        "main_streets": [s for s in route.streets if s not in ("path", "unnamed street")][:6],
+        "main_streets": readable_streets(route.streets, 6),
         "park_and_greenway_km": round(park_m / 1000, 1),
         "running_tracks_passed": _tracks_near(route, ctx["city"].tracks),
         "risk_reduction_pct": round(reduction * 100),
@@ -326,7 +343,7 @@ def _app_route(route: Route, ctx: dict, ranks: dict, hour: int, counted: list[st
         },
         "crashes_passed": crashes,
         "streetlight_complaints_passed": lights,
-        "main_streets": [s for s in route.streets if s not in ("path", "unnamed street")][:6],
+        "main_streets": readable_streets(route.streets, 6),
     }
 
 

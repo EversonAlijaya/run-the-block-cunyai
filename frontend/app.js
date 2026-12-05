@@ -92,30 +92,41 @@ L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
 }).addTo(map);
 
 // ---------- Light and dark mode ----------
-// Light is the default. The "Dark mode" button on the map switches, and the browser remembers
-// the choice (localStorage). The colours themselves are in style.css, under data-theme="dark".
+// The page follows the device's own light or dark setting (prefers-color-scheme), live, until
+// the runner presses the "Dark mode" button on the map. From then on their choice wins, and
+// the browser remembers it (localStorage). The colours are in style.css, under data-theme="dark".
 const THEME_KEY = "rtb-theme";
+const deviceDark = window.matchMedia("(prefers-color-scheme: dark)");
 const themeListeners = [];
-const theme = {
-  isDark: () => document.documentElement.dataset.theme === "dark",
-  onChange: (listener) => { themeListeners.push(listener); },
-  set(dark) {
-    if (dark) document.documentElement.dataset.theme = "dark";
-    else delete document.documentElement.dataset.theme;
-    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) { /* private mode */ }
-    showTheme();
-    themeListeners.forEach((listener) => listener(dark));
-  },
-};
-function showTheme() {
-  const dark = theme.isDark();
+function savedTheme() { // "dark", "light", or null when the runner hasn't chosen
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    return saved === "dark" || saved === "light" ? saved : null;
+  } catch (_) { return null; } // private mode
+}
+function applyTheme(dark) {
+  const changed = dark !== theme.isDark();
+  if (dark) document.documentElement.dataset.theme = "dark";
+  else delete document.documentElement.dataset.theme;
   const button = document.getElementById("theme-toggle");
   button.textContent = dark ? "Light mode" : "Dark mode";
   button.setAttribute("aria-pressed", String(dark));
   document.querySelector('meta[name="theme-color"]').content = dark ? "#0b0f12" : "#141A1F";
+  if (changed) themeListeners.forEach((listener) => listener(dark));
 }
+const theme = {
+  isDark: () => document.documentElement.dataset.theme === "dark",
+  onChange: (listener) => { themeListeners.push(listener); },
+  // The runner's own choice: remembered, and no longer follows the device.
+  set(dark) {
+    try { localStorage.setItem(THEME_KEY, dark ? "dark" : "light"); } catch (_) { /* private mode */ }
+    applyTheme(dark);
+  },
+};
 document.getElementById("theme-toggle").addEventListener("click", () => theme.set(!theme.isDark()));
-showTheme();
+// The device changed (sunset schedule, system setting): follow it, unless the runner chose.
+deviceDark.addEventListener("change", (event) => { if (!savedTheme()) applyTheme(event.matches); });
+applyTheme(savedTheme() ? savedTheme() === "dark" : deviceDark.matches);
 
 const layersControl = L.control.layers(null, null, { collapsed: true }).addTo(map);
 

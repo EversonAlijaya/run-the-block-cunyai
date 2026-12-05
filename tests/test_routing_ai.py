@@ -539,3 +539,15 @@ def test_rules_hear_a_crime_worry():
     assert ai._rules_parse("5k from BMCC tonight, avoid muggings")["avoid_crime"] is True
     assert ai._rules_parse("3 miles avoiding sketchy areas")["avoid_crime"] is True
     assert ai._rules_parse("5k loop avoid busy roads")["avoid_crime"] is False
+
+
+def test_openai_backup_defaults_to_the_course_model(monkeypatch):
+    monkeypatch.delenv("OPENAI_MODEL", raising=False)
+    assert ai.OPENAI_DEFAULT_MODEL == "gpt-4.1-mini"
+
+
+def test_warm_up_never_raises(city, capsys):
+    from rtb import planner
+    planner.prepare(city)
+    planner.warm_up(("BMCC",))                    # known start: no lookup, uses the loaded city
+    assert "ready: BMCC" in capsys.readouterr().out

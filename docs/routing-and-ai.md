@@ -89,6 +89,11 @@ address.
   Model: gemini-3.6-flash with minimal thinking, about 1 s per call (gemini-3.8-flash took
   17 s and ran out of quota). Each AI call gets 8 s, and a provider that fails is skipped for
   60 s, so a plan never waits on a broken AI twice (`LLM_TIMEOUT_S`, `LLM_COOLDOWN_S`).
+  Our free Gemini key answers only a few calls a minute (HTTP 429 after that), so the
+  deployed API also has an OpenAI key: `gpt-4.1-mini` answers whenever Gemini is resting.
+- **Warm-up:** when the API starts, a background thread loads the streets around BMCC,
+  Washington Square Park and Times Square (5 km band), so the first route there takes a few
+  seconds instead of ~12. `RTB_WARM_UP=0` turns it off.
 
 First real result (Manhattan, risk formula before the Step 20 model): the 10% of street length
 ranked riskiest held 73% of the pedestrians and cyclists hurt in the next 3 months (Sep-Dec 2026),

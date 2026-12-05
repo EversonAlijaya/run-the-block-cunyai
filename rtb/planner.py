@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import pickle
+import threading
 from collections import OrderedDict
 from datetime import datetime
 from pathlib import Path
@@ -31,9 +32,14 @@ RUN_MIN_PER_KM = 6           # build guide Step 19
 TRACK_NEAR_M = 150           # a running track this close to the route counts as "passed"
 MODEL_SCORES = Path(".cache/rtb_model_scores.pkl")  # written by scripts/train_risk_model.py
 AREA_CACHE_SIZE = 6
+# Loaded in the background when the API starts, so the first route from these common starts
+# (the app's default, the example in its text box, a likely demo) doesn't wait for the database.
+WARM_STARTS = ("BMCC", "Washington Square Park", "Times Square")
+WARM_KM = 5.0                # the app's default distance (each distance band is its own area)
 
 _state: dict = {}            # preloaded data (tests, offline, RTB_BOROUGHS)
 _areas: "OrderedDict[tuple, dict]" = OrderedDict()
+_areas_lock = threading.Lock()  # requests and the warm-up share the cache
 
 
 def _model_scores():
@@ -71,19 +77,35 @@ def _context(lat: float, lon: float, target_m: float) -> dict:
         return _state
     radius = area_radius_m(target_m)
     key = (round(lat / 0.005), round(lon / 0.005), round(radius / 500))
-    if key not in _areas:
-        city = load_area(lat, lon, radius)
-        if not city.segments.empty and city.crashes.empty:
-            # Streets but zero crashes in a few km of NYC means the database hid them, usually
-            # row-level security without a policy for this login. Don't plan on fake zeros.
-            raise ValueError("The database returned streets but no crashes for this area, so "
-                             "the planner can't score risk. Check that its login is allowed to "
-                             "read the crashes table (row-level security policy).")
-        _areas[key] = _build(city)
+    with _areas_lock:
+        if key in _areas:
+            _areas.move_to_end(key)
+            return _areas[key]
+    city = load_area(lat, lon, radius)
+    if not city.segments.empty and city.crashes.empty:
+        # Streets but zero crashes in a few km of NYC means the database hid them, usually
+        # row-level security without a policy for this login. Don't plan on fake zeros.
+        raise ValueError("The database returned streets but no crashes for this area, so "
+                         "the planner can't score risk. Check that its login is allowed to "
+                         "read the crashes table (row-level security policy).")
+    built = _build(city)
+    with _areas_lock:
+        _areas[key] = built
+        _areas.move_to_end(key)
         while len(_areas) > AREA_CACHE_SIZE:
             _areas.popitem(last=False)
-    _areas.move_to_end(key)
-    return _areas[key]
+    return built
+
+
+def warm_up(starts=WARM_STARTS, km: float = WARM_KM) -> None:
+    """Load the areas around common starts, one at a time (run in a background thread)."""
+    for place in starts:
+        try:
+            _, lat, lon = ai._start_point(place, [], use_geocoder=True)
+            _context(lat, lon, km * 1000)
+            print(f"[rtb.planner] ready: {place}")
+        except Exception as error:  # a slow or missing area just loads on first use instead
+            print(f"[rtb.planner] warm-up skipped {place}: {type(error).__name__}: {error}")
 
 
 def _period(months: int) -> str:

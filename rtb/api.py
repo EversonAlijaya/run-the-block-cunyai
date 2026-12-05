@@ -19,6 +19,7 @@ instead of the default "*" (any site), so other sites can't spend your AI credit
 from __future__ import annotations
 
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime
@@ -43,6 +44,9 @@ async def lifespan(_app: FastAPI):
         prepare(synthetic_city())
     else:
         prepare()  # preloads only if RTB_BOROUGHS is set; otherwise each area loads on first use
+        if os.getenv("RTB_WARM_UP", "1") != "0":  # load common starts in the background
+            from rtb.planner import warm_up
+            threading.Thread(target=warm_up, daemon=True, name="warm-up").start()
     yield
 
 
@@ -67,12 +71,15 @@ async def friendly_validation_error(_request: Request, exc: RequestValidationErr
 @app.get("/health")
 def health() -> dict:
     from rtb import ai
-    from rtb.planner import _state
+    from rtb.planner import _areas, _state
     city = _state.get("city")
     return {"ok": True, "data": city.source if city else "loads the area around each start",
             "segments_preloaded": len(city.segments) if city else 0, "ai_providers": ai.providers(),
             "gemini_model": ai.gemini_model() if os.getenv("GEMINI_API_KEY") else None,
-            "ai_resting": sorted(p for p, t in ai._down_until.items() if t > time.monotonic())}
+            "openai_model": (os.getenv("OPENAI_MODEL", ai.OPENAI_DEFAULT_MODEL)
+                             if os.getenv("OPENAI_API_KEY") else None),
+            "ai_resting": sorted(p for p, t in ai._down_until.items() if t > time.monotonic()),
+            "areas_loaded": len(_areas)}
 
 
 @app.get("/plan")

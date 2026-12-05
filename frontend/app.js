@@ -138,10 +138,16 @@ if (window.ResizeObserver) {
 }
 
 // ---------- Heat layers ----------
-// leaflet.heat 0.2.0 was written for Leaflet 0.7, and its zoom animation used 0.7's maths:
-// on Leaflet 1.x the heat slid away from the streets while zooming. This is Leaflet 1.x's
-// own maths for a layer that covers the map (as in L.ImageOverlay), using the area the heat
-// was last drawn for.
+// leaflet.heat 0.2.0 was written for Leaflet 0.7. Two fixes keep the heat on the streets
+// while the map zooms, using Leaflet 1.x's own maths for a layer that covers the map (as in
+// L.ImageOverlay):
+// 1. Animated zoom (mouse wheel, +/- buttons, double tap): Leaflet 1.x scales from the
+//    top-left corner, so the canvas is moved and scaled from the area it was last drawn for.
+// 2. Pinch zoom on phones, and flyTo: Leaflet sends no "zoomanim" for these, only a "zoom"
+//    event on every frame, so the heat stood still while the streets grew. Each frame now
+//    moves and scales the canvas the same way.
+// The scale is always measured from the zoom the heat was last drawn at: during a pinch the
+// map's own zoom has already moved on.
 L.HeatLayer.include({
   // Same as leaflet.heat's, minus its 0.7-style "transform-origin: 50% 50%": Leaflet 1.x
   // scales from the top-left corner (transform-origin: 0 0, from leaflet.css).
@@ -157,14 +163,32 @@ L.HeatLayer.include({
     this._updateOptions();
   },
   _animateZoom(e) {
-    const bounds = this._drawnBounds || this._map.getBounds();
-    const offset = this._map._latLngBoundsToNewLayerBounds(bounds, e.zoom, e.center).min;
-    L.DomUtil.setTransform(this._canvas, offset, this._map.getZoomScale(e.zoom));
+    const map = this._map;
+    const bounds = this._drawnBounds || map.getBounds();
+    const drawnZoom = this._drawnZoom === undefined ? map.getZoom() : this._drawnZoom;
+    const offset = map._latLngBoundsToNewLayerBounds(bounds, e.zoom, e.center).min;
+    L.DomUtil.setTransform(this._canvas, offset, map.getZoomScale(e.zoom, drawnZoom));
+  },
+  _zoomFrame(e) {
+    if (this._canvas && e && (e.pinch || e.flyTo)) {
+      this._animateZoom({ center: this._map.getCenter(), zoom: this._map.getZoom() });
+    }
   },
 });
+const addHeat = L.HeatLayer.prototype.onAdd;
+L.HeatLayer.prototype.onAdd = function (map) {
+  addHeat.call(this, map);
+  map.on("zoom", this._zoomFrame, this);
+};
+const removeHeat = L.HeatLayer.prototype.onRemove;
+L.HeatLayer.prototype.onRemove = function (map) {
+  map.off("zoom", this._zoomFrame, this);
+  removeHeat.call(this, map);
+};
 const resetHeat = L.HeatLayer.prototype._reset;
 L.HeatLayer.prototype._reset = function () {
   this._drawnBounds = this._map.getBounds();
+  this._drawnZoom = this._map.getZoom();
   resetHeat.call(this);
 };
 // A redraw already queued when the layer is switched off would find no map: skip it.

@@ -438,6 +438,29 @@ textarea:focus, input:focus, button:focus-visible {
 .limits ul { margin: 0; padding-left: 18px; }
 .limits li { margin: 6px 0; }
 
+/* ---------- Routes to choose from ---------- */
+#route-options[hidden] { display: none; }
+#route-option-list { display: grid; gap: 8px; margin-top: 8px; }
+.route-option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px; /* big enough for a thumb */
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.route-option span { color: var(--muted); font-size: 13px; }
+.route-option:hover { border-color: var(--route-text); }
+.route-option[aria-pressed="true"] { border-color: var(--route-text); box-shadow: inset 4px 0 0 var(--route-text); }
+
 /* ---------- Buttons on the map: dark mode, Recenter, Follow me ---------- */
 .map-tools {
   position: absolute;

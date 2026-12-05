@@ -3,13 +3,13 @@
 // in plan.js (POST /plan, the format in frontend/README.md).
 
 (() => { // own scope: share only through window.RTB / window.RTB_PLAN
-  // Line colours per colour scheme; the page follows the device's light or dark setting.
+  // Line colours for light and dark mode (the "Dark mode" button on the map, app.js).
   const COLORS = {
     light: { route: "#0B7A55", casing: "#ffffff", shortest: "#495057" },
     dark: { route: "#20C08A", casing: "#0b0f12", shortest: "#adb5bd" },
   };
-  const darkScheme = window.matchMedia("(prefers-color-scheme: dark)");
-  const colors = () => COLORS[darkScheme.matches ? "dark" : "light"];
+  const theme = window.RTB.theme;
+  const colors = () => COLORS[theme.isDark() ? "dark" : "light"];
   const MODE_NAMES = { day: "Daytime", night: "After dark", heat: "Heat advisory" };
   // Which layers count in each mode (guide Step 16). Unused layers are greyed out.
   // The API also says which layers counted (route.risk.counted), e.g. crime when asked to avoid it.
@@ -41,8 +41,8 @@
   });
   const routeCasing = L.polyline([], { color: colors().casing, weight: 9, opacity: 0.9, interactive: false });
   const routeLine = L.polyline([], { color: colors().route, weight: 5, opacity: 1, interactive: false });
-  // Switch the line colours the moment the device switches between light and dark.
-  darkScheme.addEventListener("change", () => {
+  // Switch the line colours the moment the page switches between light and dark.
+  theme.onChange(() => {
     shortestLine.setStyle({ color: colors().shortest });
     routeCasing.setStyle({ color: colors().casing });
     routeLine.setStyle({ color: colors().route });
@@ -55,6 +55,8 @@
   });
   layersControl.addOverlay(routeGroup, "Your route");
   layersControl.addOverlay(shortestLine, "Shortest loop");
+  // For "Follow me" (follow.js): the route on screen as [lat, lng] pairs, empty before a route.
+  window.RTB.routeCoordinates = () => routeLine.getLatLngs().map((p) => [p.lat, p.lng]);
 
   function drawPlan(plan) {
     shortestLine.setLatLngs(plan.shortest ? plan.shortest.coordinates : []);

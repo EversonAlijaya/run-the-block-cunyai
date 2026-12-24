@@ -1,56 +1,106 @@
 # Run the Block
 
-Running and walking loops in New York City that pass fewer streets with police-reported
-crashes, built from NYC Open Data. Every loop comes with the plain shortest loop of the same
-length, so you can see the trade-off.
+**Running loops in New York City that pass fewer streets with reported crashes.**
 
-Team **The winners** (Borough of Manhattan Community College): Mamadou Bah, Everson Alijaya,
-Behruz Tolibov and Luigui Sánchez Soca. 2nd CUNY AI Innovation Challenge, AI Data Science
-track, theme CUNY Health & Public Good.
+🥈 2nd place, AI Data Science Track, CUNY AI Innovation Challenge (December 2026)
 
-## Try it
+[**Try the map**](https://map-production-fa049268.up.railway.app/map.html) · [Website](https://map-production-fa049268.up.railway.app) · [Use it in Claude, ChatGPT or Gemini](docs/mcp.md) · [Test results](reports/backtest_report.md)
 
-- **Front page:** https://map-production-fa049268.up.railway.app
-- **Map:** https://map-production-fa049268.up.railway.app/map.html
-- **In ChatGPT, Claude or Gemini:** add the connector
-  `https://route-api-production-7862de6f.up.railway.app/mcp` and ask "Plan a 5 km loop from
-  Washington Square Park tonight" ([setup](docs/mcp.md))
-- **API:** `POST /plan` on https://route-api-production-7862de6f.up.railway.app
-  ([routing and AI](docs/routing-and-ai.md), [app contract](frontend/README.md))
+![Run the Block planning a 5 km loop from Washington Square Park at 9 PM. The green loop is ours and the dashed line is the shortest loop.](frontend/img/landing-map-desktop.webp)
 
-Example (live, Dec 4, 2026): a 5 km loop from Washington Square Park after dark passed 9
-injury crashes, against 54 on the shortest loop of the same length.
+## The problem
+
+Running and map apps mostly plan for distance. They don't tell you that the short way passes
+the corners where people keep getting hit, or that a street changes after dark. In two years of
+NYC data, crashes involving pedestrians or cyclists led to 13.8 deaths per 1,000 crashes after
+sunset, compared with 6.0 in daylight.
 
 ## What it does
 
-- Scores every block by hour of day from two years of police-reported crashes (counting
-  the ones that hurt pedestrians or cyclists), then plans a loop of the length you ask for
-  that avoids high-scoring blocks.
-- After dark, blocks with 311 broken-streetlight complaints count extra. NYPD violent-crime
-  complaints count lightly (a quarter as much as crashes by day, half after dark), because
-  they partly measure where police patrol.
-- AI reads a typed request in any language ("5k desde Washington Square esta noche") and
-  explains the route in plain words; a rules-only fallback answers when the AI is slow.
-- Works on phones, follows the device's light or dark setting, and offers up to two other
-  loops on different streets.
+Pick a start, a distance and an hour, or type something like "5k from Washington Square
+tonight." You get a loop that avoids the blocks with the most reported injury crashes, next to
+the plain shortest loop of the same length, so you can see the trade-off yourself.
 
-## What it can't do
+- **Changes by hour.** Every block has a crash score for each hour of the day. After dark,
+  blocks with broken streetlight complaints count extra.
+- **Gives you choices.** Up to two other loops on different streets, or a route from one place
+  to another.
+- **Works in any language.** AI reads the request and explains the route. If the AI is slow, simple
+  rules take over.
+- **Goes with you.** It works on phones and exports to Strava, Garmin and other running apps.
 
-It never calls a route safe. It counts only what was reported: crashes nobody reported are
-missing, 311 reflects who reports, and crime complaints reflect policing. Streets (and so
-routing) are loaded for Manhattan and Brooklyn so far. Privacy:
-https://route-api-production-7862de6f.up.railway.app/privacy
+## Does it work?
 
-Built with Python, FastAPI, Supabase (PostGIS), NetworkX, scikit-learn, Leaflet, Gemini and
-OpenAI, and MCP; hosted on Railway.
+We planned 400 loops using only data from before December 2, 2025. Then we counted the
+injury crashes that happened on those streets over the **next** year, which the planner never saw.
 
-## Setup
+| | Our loops | Shortest loops |
+| --- | --- | --- |
+| Injury crashes per km | **0.76** | 2.26 |
+
+That is **66% fewer** (95% range: 63% to 70%), for about 35 extra meters on a 5 km loop. Ours did
+better on 358 of the 400 loops, the same on 4 and worse on 38.
+
+We also tried a machine learning model. It scored 71%, but the ranges overlapped, so we
+couldn't say it was really better and kept the simpler version. The full results are in the
+[backtest report](reports/backtest_report.md) and the [risk model report](reports/risk_model_report.md).
+
+## How it works
+
+1. **Collect.** Load 164,633 NYPD crash records, 70,520 streetlight complaints and violent crime
+   reports from NYC Open Data into one database.
+2. **Match.** Connect each report to the nearest street, using the OpenStreetMap street network.
+3. **Score.** Give each block a risk score by hour. Blocks with very little data are pulled toward the
+   average, so one unlucky crash doesn't make a quiet street look dangerous (this is called
+   Empirical Bayes).
+4. **Route.** Search for a loop of the right length with the lowest total risk, and compare it with the
+   shortest one.
+
+**Built with:** Python, FastAPI, Supabase (PostgreSQL and PostGIS), NetworkX, scikit-learn, Leaflet,
+Gemini, OpenAI and MCP. Hosted on Railway.
+
+## Limits
+
+- **We never call a route safe.** It only knows about crashes that were reported.
+- 311 complaints depend on who reports them, and crime reports partly show where police patrol. That's
+  why crime counts much less than crashes (a quarter as much by day, half after dark).
+- There is no foot traffic data, so a busy street and a risky street can look alike.
+- Routes cover **Manhattan and Brooklyn** for now. Queens, the Bronx and Staten Island are next.
+
+[Privacy page](https://route-api-production-7862de6f.up.railway.app/privacy)
+
+## Team
+
+Built by four BMCC students during a two-day hackathon.
+
+| | Main work |
+| --- | --- |
+| **Everson Alijaya** | Database and data loading, matching reports to streets, the 400-route backtest, the hour slider, alternative routes, start-to-end routes and start address search |
+| **Luigui Sánchez Soca** | Risk scoring, loop routing, AI requests and explanations, the route API and the chatbot connector |
+| **Behruz Tolibov** | Map page, phone layout, Follow me and the SOS button |
+| **Mamadou Bah** | Project guide and presentation |
+
+## Run it yourself
+
+You can try the planner without a database. This demo uses a made-up street grid:
 
 ```bash
+git clone https://github.com/EversonAlijaya/run-the-block-cunyai.git
+cd run-the-block-cunyai
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+RTB_SYNTHETIC=1 uvicorn rtb.api:app --port 8001
 ```
+
+Then open <http://localhost:8001/plan?lat=40.718&lon=-74.0119&km=5&time=21:00&mode=dark> to see a
+planned loop as data. To run the tests, use `python -m pytest tests`.
+
+For real routes you need your own Supabase database. The steps are below, and the map page has
+[its own guide](frontend/README.md).
+
+<details>
+<summary><b>Set up the database</b></summary>
 
 Create a `.env` file in the project folder with your Supabase connection string. In Supabase,
 click **Connect** and copy the **Session pooler** URI (the "Direct connection" one only works
@@ -63,7 +113,10 @@ DATABASE_URL=postgresql://postgres.<project-ref>:<password>@aws-<n>-<region>.poo
 
 PostGIS must be enabled (Database → Extensions → `postgis`). Check with `python test_db.py`.
 
-## Data
+</details>
+
+<details>
+<summary><b>Data, tables and loaders</b></summary>
 
 Crashes, 311 complaints and crime cover all five boroughs and the last 2 years. Street
 segments (and so routing and matching) are loaded for **Manhattan and Brooklyn** for now.
@@ -129,7 +182,10 @@ Supabase otherwise gives the public roles some rights (such as TRUNCATE) on ever
 - The OpenStreetMap download is cached in `.cache/osmnx`. If the public Overpass servers are
   busy, the loader retries across mirrors.
 
-## Analysis
+</details>
+
+<details>
+<summary><b>SQL and analysis</b></summary>
 
 | File | What it shows |
 | --- | --- |
@@ -152,3 +208,5 @@ LEFT JOIN light_counts l USING (segment_id)
 ORDER BY COALESCE(c.crashes, 0) + COALESCE(l.light_complaints, 0) DESC
 LIMIT 10;
 ```
+
+</details>
